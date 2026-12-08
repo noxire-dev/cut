@@ -1,0 +1,113 @@
+extends SceneTree
+## The rules that can break. Run: godot --headless --path . --script tests/run.gd
+
+var _failures := 0
+
+
+func _init() -> void:
+	for test in [
+		"a_cut_lands_on_a_fighter_whose_blade_is_out_of_the_way",
+		"a_blade_held_in_the_path_of_the_cut_stops_it",
+		"a_blade_laid_slowly_on_the_body_does_not_cut",
+		"in_a_bind_the_blade_met_nearer_its_grip_gives_way_less",
+		"two_ais_fight_and_nothing_blows_up",
+	]:
+		var before := _failures
+		call("_" + test)
+		print(("ok    " if _failures == before else "FAIL  ") + test.replace("_", " "))
+	print("%d failed" % _failures)
+	quit(1 if _failures else 0)
+
+
+func _check(ok: bool, what: String) -> void:
+	if not ok:
+		_failures += 1
+		print("      expected: " + what)
+
+
+func _still(x: float, y: float, extend := false) -> Sim.Intent:
+	return Sim.Intent.new(Vector2(x, y), extend)
+
+
+## Runs the world and returns every fighter that got hit.
+func _run(w: Sim, seconds: float, ia: Callable, ib: Callable, each := Callable()) -> Array:
+	var got := []
+	var t := 0.0
+	while t < seconds:
+		w.step(ia.call(t), ib.call(t))
+		for hit in w.hits:
+			got.append(hit.on)
+		if each.is_valid():
+			each.call()
+		t += Sim.TICK
+	return got
+
+
+## B winds up on its right, then cuts across the body with arms extended.
+func _side_cut(t: float) -> Sim.Intent:
+	return _still(0.9, 0.2) if t < 0.5 else _still(-0.8, 0.1, true)
+
+
+func _a_cut_lands_on_a_fighter_whose_blade_is_out_of_the_way() -> void:
+	var w := Sim.new(1.45)
+	var got := _run(w, 1.2, func(_t): return _still(0, -1), _side_cut)
+	_check(got == [w.a], "only A is hit, got %d hits" % got.size())
+
+
+func _a_blade_held_in_the_path_of_the_cut_stops_it() -> void:
+	var w := Sim.new(1.45)
+	var seen := {bound = false}
+	var got := _run(w, 1.2, func(_t): return _still(-0.15, 0.9), _side_cut,
+		func(): seen.bound = seen.bound or w.contact != null)
+	_check(seen.bound, "the blades met")
+	_check(got.is_empty(), "nobody is hit")
+
+
+func _a_blade_laid_slowly_on_the_body_does_not_cut() -> void:
+	var w := Sim.new(1.3)
+	w.b.dir = Sim.aim_dir(w.b, Vector2(0.9, 0.1)) # start out to the side, arms already extended
+	w.b.ext = 1.0
+	w.a.dir = Sim.aim_dir(w.a, Vector2(0, 1)) # defender's blade already raised, clear of both bodies
+	var got := _run(w, 4.0, func(_t): return _still(0, 1), func(t): return _still(0.9 - t * 0.4, 0.1, true))
+	_check(got.is_empty(), "nobody is hit")
+
+
+func _in_a_bind_the_blade_met_nearer_its_grip_gives_way_less() -> void:
+	var w := Sim.new(1.6)
+	# A holds an upright guard. B leans a level blade against it and pushes across.
+	_run(w, 1.5, func(_t): return _still(0, 0.8), func(t): return _still(maxf(-0.5, 0.5 - t), 0.15))
+	_check(w.contact != null, "the blades are bound")
+	if w.contact == null:
+		return
+	_check(w.contact.arm_a < w.contact.arm_b, "A is met nearer its grip")
+	var off_a := w.a.dir.angle_to(Sim.aim_dir(w.a, Vector2(0, 0.8)))
+	var off_b := w.b.dir.angle_to(Sim.aim_dir(w.b, Vector2(-0.5, 0.15)))
+	_check(off_b > off_a * 1.5, "B gives way more (%.2f vs %.2f)" % [off_b, off_a])
+	# Each blade is pushed off its aim in proportion to its own arm.
+	var arms := w.contact.arm_b / w.contact.arm_a
+	_check(absf(off_b / off_a - arms) < 0.5, "give ratio %.2f matches arm ratio %.2f" % [off_b / off_a, arms])
+
+
+func _two_ais_fight_and_nothing_blows_up() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var w := Sim.new()
+	var a := DuelAI.new(rng)
+	var b := DuelAI.new(rng)
+	var cuts := 0
+	var binds := 0
+	var finite := true
+	var t := 0.0
+	while t < 120.0:
+		w.step(a.think(w, w.a, w.b, Sim.TICK), b.think(w, w.b, w.a, Sim.TICK))
+		binds += 1 if w.contact else 0
+		finite = finite and (w.a.dir + w.b.dir + w.a.pos + w.b.pos).is_finite()
+		if not w.hits.is_empty():
+			cuts += 1
+			w = Sim.new()
+			a = DuelAI.new(rng)
+			b = DuelAI.new(rng)
+		t += Sim.TICK
+	_check(finite, "every position stays finite")
+	_check(binds > 100, "blades meet (%d bound ticks)" % binds)
+	_check(cuts > 3, "someone gets cut (%d rounds decided)" % cuts)
