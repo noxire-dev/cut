@@ -37,8 +37,10 @@ func _ready() -> void:
 	_scrape.play()
 
 
-## Call every frame with the contact force, 0 when the blades are apart.
-func bind(force: float, delta: float) -> void:
+## Call every frame with the contact force (0 when the blades are apart) and how
+## fast the contact is sliding along the blade. A slide rasps higher.
+func bind(force: float, slide: float, delta: float) -> void:
+	_scrape.pitch_scale = lerpf(_scrape.pitch_scale, 0.8 + clampf(slide / 2.0, 0.0, 1.0), minf(1.0, delta * 20.0))
 	_gain = lerpf(_gain, clampf(force / 6000.0, 0.0, 0.18), minf(1.0, delta * 30.0))
 	_scrape.volume_db = linear_to_db(maxf(_gain, 0.0001))
 

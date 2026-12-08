@@ -8,10 +8,13 @@ const IVORY := Color(0.91, 0.89, 0.85)
 const HELP := """MOUSE     the tip of your sword
 LEFT BUTTON     extend the arms, so a cut or thrust reaches
 RIGHT BUTTON     brace: win the push, too slow to cut
+SHIFT + MOUSE     move your hands. The tip stays, the blade turns about it
+SPACE   hands back to centre
 W A S D   step          R   new round          ESC   pause
 
 A blade in the way stops a blade.
 Meet his near your hands and you move him.
+Raise the hilt to level a tilted blade, then slide along his or come in under it.
 
 click to draw"""
 
@@ -34,11 +37,15 @@ var _spark := MeshInstance3D.new()
 var _demo := false
 var _started := false
 var _aim := Vector2(0.0, 0.1)
+var _hands := Vector2.ZERO ## -1..1, moved with Shift held
+var _arm := 0.0 ## last tick's lever arm, to hear the contact slide
+var _slide := 0.0 ## m/s the contact is travelling along the player's blade
 var _over := 0.0 ## seconds since the round ended, 0 while fighting
 var _score := Vector2i.ZERO ## x you, y him
 var _shake := 0.0
 var _was_bound := false
 var _look := Vector3(0, 1.25, 0)
+var _pose: Sim.Intent = null ## --shots only: holds the player in a fixed stance
 
 
 func _ready() -> void:
@@ -101,10 +108,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		_started = true
 	elif event is InputEventMouseMotion and held:
 		var moved: Vector2 = event.screen_relative
-		_aim = (_aim + Vector2(moved.x, -moved.y) / 360.0).clamp(-Vector2.ONE, Vector2.ONE)
+		var step := Vector2(moved.x, -moved.y) / 360.0
+		if Input.is_physical_key_pressed(KEY_SHIFT):
+			_hands = (_hands + step).clamp(-Vector2.ONE, Vector2.ONE)
+		else:
+			_aim = (_aim + step).clamp(-Vector2.ONE, Vector2.ONE)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_R:
 			_reset()
+		elif event.physical_keycode == KEY_SPACE:
+			_hands = Vector2.ZERO
 		elif event.physical_keycode == KEY_ESCAPE:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -117,6 +130,7 @@ func _notification(what: int) -> void:
 func _player() -> Sim.Intent:
 	var intent := Sim.Intent.new(_aim, Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
 	intent.brace = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	intent.hands = _hands
 	intent.move = Vector2(
 		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S)))
@@ -128,6 +142,7 @@ func _reset() -> void:
 	_foe = DuelAI.new()
 	_stand = DuelAI.new()
 	_aim = Vector2(0.0, 0.1)
+	_hands = Vector2.ZERO
 	_over = 0.0
 	for view in _views:
 		view.clear()
@@ -144,13 +159,15 @@ func _physics_process(delta: float) -> void:
 			return
 	var a := _world.a
 	var b := _world.b
-	var mine := _stand.think(_world, a, b, Sim.TICK) if _demo else _player()
+	var mine := _pose if _pose else (_stand.think(_world, a, b, Sim.TICK) if _demo else _player())
 	var slow := _over > 0.0 and _over < 0.9 # the cut lands in slow motion
 	_world.step(mine, _foe.think(_world, b, a, Sim.TICK), Sim.TICK * (0.25 if slow else 1.0))
 
 	if _world.contact and not _was_bound:
 		_sfx.ring(clampf(_world.contact.force / 2500.0, 0.05, 0.5))
 		_shake = maxf(_shake, clampf(_world.contact.force / 40000.0, 0.0, 0.06))
+	_slide = absf(_world.contact.arm_a - _arm) / delta if _world.contact and _was_bound else 0.0
+	_arm = _world.contact.arm_a if _world.contact else 0.0
 	_was_bound = _world.contact != null
 
 	if not _world.hits.is_empty() and _over == 0.0:
@@ -201,7 +218,7 @@ func _process(delta: float) -> void:
 	if contact:
 		_spark.position = contact.point
 		_spark.scale = Vector3.ONE * (0.6 + sqrt(contact.force) / 25.0)
-	_sfx.bind(contact.force if contact and running else 0.0, delta)
+	_sfx.bind(contact.force if contact and running else 0.0, _slide, delta)
 
 	var ease := 1.0 - exp(-delta * 8.0)
 	_cam.position = _cam.position.lerp(a.pos - a.facing * 2.2 + a.right * 1.25 + Vector3.UP * 1.95, ease)
@@ -211,7 +228,8 @@ func _process(delta: float) -> void:
 	_cam.look_at(_look + Vector3(randf() - 0.5, randf() - 0.5, 0.0) * _shake)
 
 
-## The ring is where you aim, the dot is where the blade actually is.
+## A small sword seen from behind: the square is your hands, the dot is the
+## blade's point, the ring is where you are aiming it.
 func _draw_reticle() -> void:
 	var centre := _reticle.size / 2.0
 	var radius := centre.x
@@ -221,6 +239,9 @@ func _draw_reticle() -> void:
 	var f := _world.a
 	var at := Vector2(atan2(f.dir.dot(f.right), f.dir.dot(f.facing)) / Sim.YAW, -asin(clampf(f.dir.y, -1.0, 1.0)) / Sim.PITCH)
 	var blade := centre + at.clamp(-Vector2.ONE, Vector2.ONE) * radius
+	var grip := centre + Vector2(f.hands.x / Sim.HANDS.x, -f.hands.y / Sim.HANDS.y) * radius * 0.5
+	_reticle.draw_line(grip, blade, Color(IVORY, 0.6), 1.5, true)
+	_reticle.draw_rect(Rect2(grip - Vector2(3.5, 3.5), Vector2(7, 7)), IVORY)
 	if _world.contact:
 		_reticle.draw_circle(blade, 9.0, Color(1, 1, 1, 0.35))
 	_reticle.draw_circle(blade, 5.0, IVORY)
@@ -233,6 +254,10 @@ func _take_shots(dir: String) -> void:
 	await _shot(dir, "title", 20)
 	_demo = true
 	_started = true
+	_pose = Sim.Intent.new(Vector2(0, 0.45)) # a tilted blade, levelled by raising the hands
+	_pose.hands = Vector2(0, 1)
+	await _shot(dir, "hands", 50)
+	_pose = null
 	while _world.a.pos.distance_to(_world.b.pos) > 2.2:
 		await get_tree().process_frame
 	await _shot(dir, "fight", 20)

@@ -24,6 +24,8 @@ const CONTACT_MAX := 4000.0
 const LEVERAGE := 1.5
 const WALK := 1.8
 const REACH := 0.4 ## how far the arms extend
+const HANDS := Vector2(0.3, 0.35) ## metres the hands travel sideways and up at hands = +-1
+const HAND_SPEED := 2.0 ## m/s
 
 
 class Intent:
@@ -31,6 +33,9 @@ class Intent:
 	var extend := false
 	var brace := false
 	var move := Vector2.ZERO ## x right, y forward
+	## -1..1, where the hands go. The tip keeps aiming at the same point, so moving
+	## the hands turns the blade about its tip: raise them and a tilted blade levels.
+	var hands := Vector2.ZERO
 
 	func _init(aim_ := Vector2(0.0, 0.1), extend_ := false) -> void:
 		aim = aim_
@@ -48,6 +53,8 @@ class Fighter:
 	var hilt_vel := Vector3.ZERO
 	var tip := Vector3.ZERO
 	var ext := 0.0
+	var hands := Vector2.ZERO ## metres off the neutral grip: x right, y up
+	var draw := 0.0 ## metres the grip pulls back along the blade so the tip stays on its spot
 	var alive := true
 
 
@@ -89,6 +96,11 @@ static func aim_dir(f: Fighter, aim: Vector2) -> Vector3:
 	return f.facing * (cos(pitch) * cos(yaw)) + f.right * (cos(pitch) * sin(yaw)) + Vector3.UP * sin(pitch)
 
 
+## Where the blade wants to point: from the hands to the spot the aim picks out.
+static func target_dir(f: Fighter, aim: Vector2) -> Vector3:
+	return (aim_dir(f, aim) * (BLADE - GRIP) - f.right * f.hands.x - Vector3.UP * f.hands.y).normalized()
+
+
 ## Advance one tick.
 func step(ia: Intent, ib: Intent, dt := TICK) -> void:
 	hits = []
@@ -108,7 +120,8 @@ func _face() -> void:
 
 func _hold(f: Fighter, h: float) -> void:
 	var prev := f.hilt
-	f.hilt = f.pos + Vector3.UP * 1.2 + f.facing * (0.45 + REACH * f.ext) - f.dir * GRIP
+	f.hilt = (f.pos + Vector3.UP * (1.2 + f.hands.y) + f.right * f.hands.x
+		+ f.facing * (0.45 + REACH * f.ext) - f.dir * (GRIP + f.draw))
 	f.tip = f.hilt + f.dir * BLADE
 	if h > 0.0:
 		f.hilt_vel = (f.hilt - prev) / h
@@ -180,7 +193,11 @@ func _substep(ia: Intent, ib: Intent, h: float) -> void:
 		var i := ins[k]
 		f.ext += clampf((1.0 if f.alive and i.extend else 0.0) - f.ext, -4.0 * h, 9.0 * h)
 		var spring := 40.0 if not f.alive else (SPRING * BRACE if i.brace else SPRING)
-		var target := aim_dir(f, i.aim) if f.alive else aim_dir(f, Vector2(0.5, -1.0))
+		var reach := i.hands.clamp(-Vector2.ONE, Vector2.ONE) * HANDS if f.alive else Vector2.ZERO
+		f.hands = f.hands.move_toward(reach, HAND_SPEED * h)
+		var target := target_dir(f, i.aim) if f.alive else aim_dir(f, Vector2(0.5, -1.0))
+		var to_spot := aim_dir(f, i.aim) * (BLADE - GRIP) - f.right * f.hands.x - Vector3.UP * f.hands.y
+		f.draw = move_toward(f.draw, BLADE - GRIP - to_spot.length() if f.alive else 0.0, HAND_SPEED * h)
 		_hold(f, h)
 		acc[k] = (target - f.dir) * spring - f.vel * (1.7 * sqrt(spring))
 
@@ -205,8 +222,8 @@ func _substep(ia: Intent, ib: Intent, h: float) -> void:
 		_last_n = n
 		var depth := THICKNESS - d
 		if depth > 0.0:
-			var arm_a := s * BLADE - GRIP
-			var arm_b := t * BLADE - GRIP
+			var arm_a := s * BLADE - GRIP - a.draw
+			var arm_b := t * BLADE - GRIP - b.draw
 			var closing := (a.hilt_vel + a.vel * (s * BLADE) - b.hilt_vel - b.vel * (t * BLADE)).dot(n)
 			var force := clampf(CONTACT_K * depth - CONTACT_C * closing, 0.0, CONTACT_MAX)
 			acc[0] += n * (force * arm_a * LEVERAGE)

@@ -10,6 +10,8 @@ func _init() -> void:
 		"a_blade_held_in_the_path_of_the_cut_stops_it",
 		"a_blade_laid_slowly_on_the_body_does_not_cut",
 		"in_a_bind_the_blade_met_nearer_its_grip_gives_way_less",
+		"raising_the_hands_levels_a_tilted_blade_about_its_tip",
+		"hands_brought_to_the_contact_take_the_leverage",
 		"two_ais_fight_and_nothing_blows_up",
 	]:
 		var before := _failures
@@ -86,6 +88,41 @@ func _in_a_bind_the_blade_met_nearer_its_grip_gives_way_less() -> void:
 	# Each blade is pushed off its aim in proportion to its own arm.
 	var arms := w.contact.arm_b / w.contact.arm_a
 	_check(absf(off_b / off_a - arms) < 0.5, "give ratio %.2f matches arm ratio %.2f" % [off_b / off_a, arms])
+
+
+func _raising_the_hands_levels_a_tilted_blade_about_its_tip() -> void:
+	var w := Sim.new(5.0) # far apart: nothing touches
+	var tilted := _still(0, 0.45)
+	_run(w, 1.0, func(_t): return tilted, func(_t): return _still(0, 0.1))
+	var tip_before := w.a.tip
+	_check(w.a.dir.y > 0.5, "the blade starts tilted up (%.2f)" % w.a.dir.y)
+	var raised := _still(0, 0.45)
+	raised.hands = Vector2(0, 1)
+	_run(w, 1.0, func(_t): return raised, func(_t): return _still(0, 0.1))
+	_check(absf(w.a.dir.y) < 0.1, "the blade ends level (%.2f)" % w.a.dir.y)
+	_check(w.a.hilt.y > 1.4, "the hilt came up (%.2f)" % w.a.hilt.y)
+	_check(w.a.tip.distance_to(tip_before) < 0.05, "the tip stayed put (moved %.2f)" % w.a.tip.distance_to(tip_before))
+
+
+## The bind from the leverage test, with A's hands low or raised to the contact.
+func _bind_with_hands(y: float) -> Sim:
+	var w := Sim.new(1.6)
+	var guard := _still(0, 0.8)
+	guard.hands = Vector2(0, y)
+	_run(w, 1.5, func(_t): return guard, func(t): return _still(maxf(-0.5, 0.5 - t), 0.15))
+	return w
+
+
+func _hands_brought_to_the_contact_take_the_leverage() -> void:
+	var low := _bind_with_hands(-1.0)
+	var high := _bind_with_hands(0.3)
+	_check(low.contact != null and high.contact != null, "both binds hold")
+	if low.contact == null or high.contact == null:
+		return
+	_check(absf(high.contact.arm_a) < absf(low.contact.arm_a), "the contact is nearer the grip with the hands raised")
+	var off_low := low.a.dir.angle_to(Sim.target_dir(low.a, Vector2(0, 0.8)))
+	var off_high := high.a.dir.angle_to(Sim.target_dir(high.a, Vector2(0, 0.8)))
+	_check(off_high < off_low * 0.6, "A gives way less with the hands raised (%.2f vs %.2f)" % [off_high, off_low])
 
 
 func _two_ais_fight_and_nothing_blows_up() -> void:

@@ -3,7 +3,8 @@
 A Godot 4.6 prototype of one mechanic: a lock-on samurai duel where the mouse is the tip of the
 sword and blades physically stop each other. There is no parry button. A guard is a blade in the
 way, and a bind is won by leverage (meet his blade near your hands) and pressure (aim past the
-contact). One clean cut ends the round.
+contact). Shift+mouse moves the hands while the tip keeps its spot, which levels a tilted blade,
+brings the grip to the contact, or sets up a thrust under his guard. One clean cut ends the round.
 
 It exists to answer whether that feels good. It is not the game yet.
 
@@ -38,5 +39,5 @@ godot --headless --path . --script tests/run.gd     # exit code 1 on failure
 
 - The test run prints `0 failed`.
 - A rule change in `sim.gd` has a test in `tests/run.gd`.
-- Anything visible was looked at: run `--shots` and open title, fight, bound, over, paused.
+- Anything visible was looked at: run `--shots` and open title, hands, fight, bound, over, paused.
 - The controls on the title card (`HELP` in `main.gd`) still match `_unhandled_input` and `_player`.
