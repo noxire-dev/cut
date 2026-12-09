@@ -5,7 +5,7 @@ sword and blades physically stop each other. There is no parry button. A guard i
 way, and a bind is won by leverage (meet his blade near your hands) and pressure (aim past the
 contact). The wheel raises and lowers the hands (Shift+mouse moves them any way) while the tip keeps its spot, which levels a tilted blade,
 brings the grip to the contact, or sets up a thrust under his guard. A cut to the body or the head kills. A cut to an arm takes that hand off the sword (one hand holds a weaker blade) and a cut to a leg takes the leg, so he hobbles on the other; the second wound of either kind fells him. From the front a man's hands and blade cover his arms and legs, so limbs are mostly lost when he extends or is caught from the side. The fight is one against one or one against two (keys 1 and 2), with Q
-moving the lock, and so the camera, to the other man. V switches the camera between over the shoulder and first person; Ctrl+mouse turns the eyes (camera only, never the sim) and letting go brings them back. With the arms extended the whole sword travels sideways with the blade (`Sim.SWEEP`), so a cut is drawn through him. Extending also steps him in by `Sim.LUNGE` and letting go steps him back; the reticle's ring is drawn firm while that would reach the man he faces.
+moving the lock, and so the camera, to the other man. V switches the camera between over the shoulder and first person; Ctrl+mouse turns the eyes (camera only, never the sim) and letting go brings them back. With the arms extended the whole sword travels sideways with the blade (`Sim.SWEEP`), so a cut is drawn through him. Extending also steps him in by `Sim.LUNGE` and letting go steps him back; the reticle's ring is drawn firm while that would reach the man he faces. Space dashes (`Sim.DASH` metres in `Sim.DASH_TIME`, the way he steps or straight back), and a man with his arms out turns slowly (`Sim.COMMIT`), so a dash past a cut leaves you at his side.
 
 Key 3 plays the clearing, the first piece of the game around the duel: you walk in with your sword
 sheathed, a man speaks (E hears him out, F draws), you fight, and when he has lost a limb he drops
@@ -59,5 +59,5 @@ godot --headless --path . --script tests/run.gd     # exit code 1 on failure
 
 - The test run prints `0 failed`.
 - A rule change in `sim.gd` or a change to how `gore.gd` cuts has a test in `tests/run.gd`.
-- Anything visible was looked at: run `--shots` and open title, hands, lunge, lunge_first, fight, first, look, bound, over, arm, wounds, spray, slices, blood, road, talk, yield, spared, fallen, two, paused.
+- Anything visible was looked at: run `--shots` and open title, hands, lunge, lunge_first, dash, fight, first, look, bound, over, arm, wounds, spray, slices, blood, road, talk, yield, spared, fallen, two, paused.
 - The controls on the title card (`HELP` in `main.gd`) still match `_unhandled_input` and `_player`, and the bottom-bar hints (`_hint_text`, and `Encounter.prompt` in the clearing) still say true things.

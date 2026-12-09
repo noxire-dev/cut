@@ -208,11 +208,14 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 	var lunge := smoothstep(0.0, 1.0, f.lunged / Sim.LUNGE)
 	_stride += pace * delta * 5.0
 	var lean := f.ext * 0.12 + walked.dot(f.facing) * 0.03 # into a lunge, and into a step
-	var sunk := Vector3.UP * ((Sim.KNEEL if f.yielded else 0.0) + lunge * 0.12)
+	# A dash throws him low and over toward where he is going, and stands him up as it ends.
+	var dash := sin(PI * clampf(f.dash_left / Sim.DASH_TIME, 0.0, 1.0))
+	lean += f.dash_dir.dot(f.facing) * 0.4 * dash
+	var sunk := Vector3.UP * ((Sim.KNEEL if f.yielded else 0.0) + lunge * 0.12 + dash * 0.1)
 	_sword.visible = f.drawn and not dropped # sheathed, it is the scabbard at his hip
 	var limp := 3.0 if f.lame else 1.0 # a cut leg drags: he sinks on every step and rolls over it
 	_body.position = f.pos - sunk + Vector3.UP * (absf(sin(_stride)) * 0.025 * limp * minf(pace * limp, 1.0) - (0.05 if f.lame else 0.0))
-	_body.rotation = Vector3(lean, atan2(f.facing.x, f.facing.z), sin(_stride) * 0.07 * minf(pace * limp, 1.0) if f.lame else 0.0)
+	_body.rotation = Vector3(lean, atan2(f.facing.x, f.facing.z), (sin(_stride) * 0.07 * minf(pace * limp, 1.0) if f.lame else 0.0) + f.dash_dir.dot(f.right) * 0.22 * dash)
 	for i in 2: # a guard stance, left foot forward, and a stride that swings from the hip
 		var swing := sin(_stride + PI * i) * 0.4 * minf(pace, 1.0) if not f.lame else 0.0
 		(_legs[i][0] as Node3D).rotation.x = swing + (-0.12 - lunge * 0.55 if i == 0 else 0.12 + lunge * 0.5)

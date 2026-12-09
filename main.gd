@@ -9,7 +9,7 @@ const HELP := """MOUSE   the tip of your sword
 LEFT BUTTON   step in and extend the arms, so a cut or thrust reaches. The ring firms when it will
 RIGHT BUTTON   brace: win the push, too slow to cut
 WHEEL   raise or lower your hands, the tip stays          SHIFT + MOUSE   move them any way
-W A S D   step          Q   face the other man          SPACE  or  MIDDLE   hands back to centre
+W A S D   step          SPACE   dash that way, or back          Q   face the other man          MIDDLE   hands to centre
 1  /  2   one or two ronin          3   the clearing: a man is waiting          R   new round          ESC   pause
 CTRL + MOUSE   look around, the sword stays          V   first person
 -  /  =   mouse speed          H   hints          F11   fullscreen
@@ -65,6 +65,7 @@ var _speech := Label.new() ## what is being said, under the picture's middle
 var _gaze := Vector2.ZERO ## where he is looking, off the man he faces: radians right and up
 var _gaze_to := Vector2.ZERO ## where Ctrl + mouse has turned it; zero once Ctrl is let go
 var _lunge := 0.0 ## the player's step in, as his eyes follow it: a moment behind his feet
+var _dash := false ## Space was pressed since the last tick
 var _first := false ## the camera is behind the player's eyes, not over his shoulder
 var _riding := false ## the first-person camera is fixed to the player's fallen head
 var _ride := Transform3D() ## the camera in that head's space, as it was when he was felled
@@ -226,7 +227,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_R:
 				_reset()
 			KEY_SPACE:
-				_hands = Vector2.ZERO
+				_dash = true
 			KEY_Q:
 				_face_next()
 			KEY_3:
@@ -280,6 +281,8 @@ func _player() -> Sim.Intent:
 	intent.hands = _hands
 	intent.target = _switch
 	_switch = -1
+	intent.dash = _dash
+	_dash = false
 	intent.move = Vector2(
 		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S)))
@@ -594,6 +597,10 @@ func _take_shots(dir: String) -> void:
 	_first = true
 	await _shot(dir, "lunge_first", 30)
 	_first = false
+	_pose = Sim.Intent.new()
+	_pose.move = Vector2(1, 0.3)
+	_pose.dash = true
+	await _shot(dir, "dash", 5)
 	_pose = null
 	while _world.a.pos.distance_to(_world.b.pos) > 2.2:
 		await get_tree().process_frame

@@ -23,10 +23,11 @@ godot --path .
 | | |
 |---|---|
 | Mouse | the tip of your sword |
+| Space | dash the way you are stepping, or straight back if you are standing still. A short burst you cannot steer, then a moment before the next |
 | Left button | step in and extend the arms, so a cut or thrust reaches; you step back as you let go. The ring around the reticle firms when a cut would reach him |
 | Right button | brace: win the push, too slow to cut |
 | Wheel | raise or lower your hands while the tip stays |
-| Shift + mouse | move your hands any way; Space or middle button recentres them |
+| Shift + mouse | move your hands any way; the middle button recentres them |
 | W A S D | step |
 | Q | face the other man |
 | 1 / 2 | one or two ronin |

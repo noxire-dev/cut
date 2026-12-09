@@ -30,7 +30,11 @@ const LUNGE := 0.5 ## metres he steps in as the arms go out, and back as they co
 const HANDS := Vector2(0.3, 0.35) ## metres the hands travel sideways and up at hands = +-1
 const HAND_SPEED := 2.0 ## m/s
 const SWEEP := 0.28 ## metres the whole sword travels to the side its blade points, arms extended
-const TURN := 8.0 ## rad/s a fighter turns to face a new target
+const TURN := 8.0 ## rad/s a fighter turns to face the man he is locked on to
+const COMMIT := 0.3 ## how much of that turn he keeps with his arms out: a cut commits him to its line
+const DASH := 1.3 ## metres a dash covers
+const DASH_TIME := 0.16 ## seconds it takes
+const DASH_COOL := 0.7 ## seconds from the start of one dash to the next
 const ONE_HAND := 0.55 ## how much of the blade's strength one hand keeps
 const LAME := 0.35 ## how much of his walk a man on one leg keeps
 const KNEEL := 0.45 ## metres a man who has yielded sinks
@@ -49,6 +53,7 @@ class Intent:
 	var hands := Vector2.ZERO
 	var target := -1 ## index of the fighter to lock on to, -1 to keep the current one
 	var sheathed := false ## the sword is in its scabbard: it guards nothing and cuts nothing
+	var dash := false ## dash the way `move` points, or straight back with no `move`. Not on one leg
 	var give_up := false ## drop the sword and kneel. There is no taking it back
 
 	func _init(aim_ := Vector2(0.0, 0.1), extend_ := false) -> void:
@@ -59,6 +64,9 @@ class Intent:
 class Fighter:
 	var pos := Vector3.ZERO
 	var body_vel := Vector3.ZERO
+	var dash_dir := Vector3.ZERO ## which way he is dashing, fixed when it starts
+	var dash_left := 0.0 ## seconds of the dash still to go
+	var dash_cool := 0.0 ## seconds until he can dash again
 	var walk := Vector3.ZERO ## body_vel without the step in: what his feet are doing
 	var facing := Vector3.FORWARD
 	var right := Vector3.RIGHT
@@ -187,7 +195,8 @@ func _face(h: float) -> void:
 		want = want.normalized()
 		if h > 0.0:
 			var turn := f.facing.signed_angle_to(want, Vector3.UP)
-			want = f.facing.rotated(Vector3.UP, clampf(turn, -TURN * h, TURN * h))
+			var most := TURN * lerpf(1.0, COMMIT, f.ext) * h
+			want = f.facing.rotated(Vector3.UP, clampf(turn, -most, most))
 		f.facing = want
 		f.right = want.cross(Vector3.UP)
 
@@ -326,6 +335,15 @@ func _substep(ins: Array, h: float) -> void:
 			continue
 		f.body_vel = (f.facing * i.move.y + f.right * i.move.x).limit_length(1.0) * (WALK * (LAME if f.lame else 1.0))
 		f.walk = f.body_vel
+		f.dash_cool = maxf(f.dash_cool - h, 0.0)
+		if i.dash and f.dash_cool <= 0.0 and not f.lame:
+			var way := f.facing * i.move.y + f.right * i.move.x
+			f.dash_dir = way.normalized() if way.length() > 0.01 else -f.facing
+			f.dash_left = DASH_TIME
+			f.dash_cool = DASH_COOL
+		if f.dash_left > 0.0: # a straight line, fixed when it began: he cannot steer it
+			f.dash_left -= h
+			f.body_vel = f.dash_dir * (DASH / DASH_TIME)
 		f.pos += f.body_vel * h
 	for i in n:
 		for j in range(i + 1, n):

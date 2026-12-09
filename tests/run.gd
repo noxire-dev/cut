@@ -22,6 +22,8 @@ func _init() -> void:
 		"one_hand_gives_way_sooner_in_a_bind",
 		"a_level_sweep_of_the_mouse_is_a_level_cut_fast_enough_to_kill",
 		"extending_steps_him_in_and_letting_go_brings_him_back",
+		"a_dash_is_a_short_straight_burst_that_must_cool",
+		"a_man_with_his_arms_out_cannot_turn_with_a_dash_past_him",
 		"a_sheathed_sword_neither_guards_nor_cuts",
 		"a_man_who_yields_kneels_unarmed_and_any_cut_kills_him",
 		"the_encounter_remembers_whether_you_listened_and_what_you_did",
@@ -368,6 +370,49 @@ func _extending_steps_him_in_and_letting_go_brings_him_back() -> void:
 	_run(w, 0.5, func(_t: float) -> Sim.Intent: return _still(0, 0.1, true), func(_t: float) -> Sim.Intent: return _still(0, 0.1))
 	lunged = gap - w.a.pos.distance_to(w.b.pos)
 	_check(lunged < Sim.LUNGE * 0.5, "on one leg it is barely a step (%.2f m)" % lunged)
+
+func _dash(x: float, y: float, extend := false) -> Sim.Intent:
+	var out := _still(0, 0.1, extend)
+	out.move = Vector2(x, y)
+	out.dash = true
+	return out
+
+
+func _a_dash_is_a_short_straight_burst_that_must_cool() -> void:
+	var w := Sim.new(6.0)
+	var from := w.a.pos
+	var right := w.a.right
+	w.step([_dash(1, 0), _still(0, 0.1)])
+	_run(w, 0.3, func(_t: float) -> Sim.Intent: return _dash(0, 0), func(_t: float) -> Sim.Intent: return _still(0, 0.1))
+	var went := w.a.pos - from
+	_check(absf(went.dot(right) - Sim.DASH) < 0.03 and absf(went.length() - Sim.DASH) < 0.03, "he goes the dash's length to his right, and asking again at once does nothing (%.2f m)" % went.length())
+	_run(w, Sim.DASH_COOL, func(_t: float) -> Sim.Intent: return _still(0, 0.1), func(_t: float) -> Sim.Intent: return _still(0, 0.1))
+	from = w.a.pos
+	var back := -w.a.facing
+	_run(w, 0.3, func(_t: float) -> Sim.Intent: return _dash(0, 0), func(_t: float) -> Sim.Intent: return _still(0, 0.1))
+	_check((w.a.pos - from).dot(back) > Sim.DASH - 0.03, "cooled, and with no way asked for, he dashes straight back")
+	w.a.legs[1] = false
+	_run(w, Sim.DASH_COOL, func(_t: float) -> Sim.Intent: return _still(0, 0.1), func(_t: float) -> Sim.Intent: return _still(0, 0.1))
+	from = w.a.pos
+	_run(w, 0.3, func(_t: float) -> Sim.Intent: return _dash(0, 0), func(_t: float) -> Sim.Intent: return _still(0, 0.1))
+	_check(w.a.pos.distance_to(from) < 0.01, "a man on one leg cannot dash")
+
+
+## How far off the line B is facing A stands, in radians, after A dashes past B's left side.
+func _flank(his_arms_out: bool) -> float:
+	var w := Sim.new(2.2)
+	_run(w, 0.3, func(_t: float) -> Sim.Intent: return _still(0, 0.1), func(_t: float) -> Sim.Intent: return _still(-0.9, 0.1, his_arms_out))
+	w.step([_dash(1, 0.6), _still(-0.9, 0.1, his_arms_out)])
+	_run(w, Sim.DASH_TIME, func(_t: float) -> Sim.Intent: return _still(0, 0.1), func(_t: float) -> Sim.Intent: return _still(-0.9, 0.1, his_arms_out))
+	var to_me := w.a.pos - w.b.pos
+	return absf(w.b.facing.signed_angle_to(to_me.normalized(), Vector3.UP))
+
+
+func _a_man_with_his_arms_out_cannot_turn_with_a_dash_past_him() -> void:
+	var guarded := _flank(false)
+	var committed := _flank(true)
+	_check(guarded < 0.15, "in guard he turns with it and still faces you (%.2f rad off)" % guarded)
+	_check(committed > 0.3, "arms out, he is left facing where you were (%.2f rad off)" % committed)
 
 func _a_sheathed_sword_neither_guards_nor_cuts() -> void:
 	var w := Sim.new(1.5)
