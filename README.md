@@ -25,9 +25,10 @@ godot --path .
 | W A S D | step |
 | Q or wheel | face the other man |
 | 1 / 2 | one or two ronin |
+| V | first person, or back over the shoulder |
 | R, H, Esc, F11 | new round, hints, pause, fullscreen |
 
-Watch the AI fight itself with `godot --path . -- --demo` (add `--foes=2` for one against two).
+Watch the AI fight itself with `godot --path . -- --demo` (add `--foes=2` for one against two, `--first` to start in first person).
 
 ## Work on it
 

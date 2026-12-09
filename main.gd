@@ -11,7 +11,7 @@ RIGHT BUTTON   brace: win the push, too slow to cut
 SHIFT + MOUSE   move your hands, the tip stays          SPACE   hands back to centre
 W A S D   step          Q  or  WHEEL   face the other man
 1  /  2   one or two ronin          R   new round          ESC   pause
--  /  =   mouse speed          H   hints          F11   fullscreen
+-  /  =   mouse speed          V   first person          H   hints          F11   fullscreen
 
 A blade in the way stops a blade. Meet his near your hands and you move him.
 An arm or a leg can be cut off and a man fights on. The body or the head ends it.
@@ -57,6 +57,7 @@ var _toast_left := 0.0
 var _over := 0.0 ## real seconds since the round ended, 0 while fighting
 var _score := Vector2i.ZERO ## x you, y them
 var _shake := 0.0
+var _first := false ## the camera is behind the player's eyes, not over his shoulder
 var _freeze := 0.0 ## real seconds of hit-stop left
 var _was_bound := false
 var _arm := 0.0 ## last tick's lever arm, to hear the contact slide
@@ -106,6 +107,7 @@ func _ready() -> void:
 	_reticle.draw.connect(_draw_reticle)
 	_edges.draw.connect(_draw_edges)
 	_reset()
+	_first = args.has("--first")
 	for arg in args:
 		if arg.begins_with("--shots="):
 			_take_shots(arg.trim_prefix("--shots="))
@@ -203,6 +205,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_foes = 1 if event.physical_keycode == KEY_1 else 2
 				_reset()
 				_say("ONE RONIN" if _foes == 1 else "TWO RONIN")
+			KEY_V:
+				_first = not _first
+				_say("FIRST PERSON" if _first else "OVER THE SHOULDER")
 			KEY_H:
 				_hints = not _hints
 				_say("HINTS ON" if _hints else "HINTS OFF")
@@ -421,12 +426,19 @@ func _process(delta: float) -> void:
 	_sfx.swing((me.hilt_vel + me.vel * Sim.BLADE).length() if running and me.alive else 0.0, delta)
 
 	var ease := 1.0 - exp(-delta * 8.0)
-	_cam.position = _cam.position.lerp(me.pos - me.facing * 2.2 + me.right * 1.25 + Vector3.UP * 1.95, ease)
-	var between := me.pos.lerp(foe.pos, 0.6)
-	_look = _look.lerp(Vector3(between.x, 1.25, between.z), ease)
+	_views[0].show_head(not _first) # his own head would fill the frame
+	if _first: # from his eyes, looking at the chest of the man he faces
+		_cam.position = _cam.position.lerp(me.pos + Vector3.UP * 1.6 + me.facing * 0.1, 1.0 - exp(-delta * 30.0))
+		_look = _look.lerp(foe.pos + Vector3.UP * 1.25, ease)
+	else:
+		_cam.position = _cam.position.lerp(me.pos - me.facing * 2.2 + me.right * 1.25 + Vector3.UP * 1.95, ease)
+		var between := me.pos.lerp(foe.pos, 0.6)
+		_look = _look.lerp(Vector3(between.x, 1.25, between.z), ease)
 	_shake *= exp(-delta * 9.0)
 	_cam.look_at(_look + Vector3(randf() - 0.5, randf() - 0.5, 0.0) * _shake)
-	_cam.fov = lerpf(_cam.fov, 50.0 if _standing() > 1 else 40.0, ease * 0.3) # wider while there are two to watch
+	# Wide from the eyes, so the hands and the blade stay in frame; wider over the shoulder while there are two to watch.
+	_cam.fov = lerpf(_cam.fov, 75.0 if _first else (50.0 if _standing() > 1 else 40.0), ease * 0.3)
+	_cam.near = 0.05
 
 
 ## A small sword seen from behind: the square is your hands, the dot is the
@@ -484,6 +496,11 @@ func _take_shots(dir: String) -> void:
 	while _world.a.pos.distance_to(_world.b.pos) > 2.2:
 		await get_tree().process_frame
 	await _shot(dir, "fight", 20)
+	_first = true
+	await _shot(dir, "first", 40)
+	_first = false
+	for i in 40: # let the camera swing back out
+		await get_tree().process_frame
 	while _world.contact == null:
 		await get_tree().process_frame
 	await _shot(dir, "bound", 0)

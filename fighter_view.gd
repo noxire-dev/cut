@@ -95,6 +95,12 @@ func _init(look: Dictionary) -> void:
 		add_child(node)
 
 
+## Draw his head and hat, or not: the first-person camera sits inside them.
+func show_head(shown: bool) -> void:
+	for part: MeshInstance3D in _bones.head:
+		part.visible = shown
+
+
 ## A new round: no trail streaking across the field, no blood on him or his blade.
 func clear() -> void:
 	_mids.clear()

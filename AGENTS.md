@@ -5,7 +5,7 @@ sword and blades physically stop each other. There is no parry button. A guard i
 way, and a bind is won by leverage (meet his blade near your hands) and pressure (aim past the
 contact). Shift+mouse moves the hands while the tip keeps its spot, which levels a tilted blade,
 brings the grip to the contact, or sets up a thrust under his guard. A cut to the body or the head kills. A cut to an arm takes that hand off the sword (one hand holds a weaker blade) and a cut to a leg takes the leg, so he hobbles on the other; the second wound of either kind fells him. From the front a man's hands and blade cover his arms and legs, so limbs are mostly lost when he extends or is caught from the side. The fight is one against one or one against two (keys 1 and 2), with Q
-or the wheel moving the lock, and so the camera, to the other man.
+or the wheel moving the lock, and so the camera, to the other man. V switches the camera between over the shoulder and first person.
 
 It exists to answer whether that feels good. It is not the game yet.
 
@@ -36,6 +36,7 @@ The sim does not use Godot physics: blades are two line segments resolved by han
 godot --path .                       # play
 godot --path . -- --demo             # AI against AI
 godot --path . -- --demo --foes=2    # the same, one against two
+godot --path . -- --first            # start in first person (V switches)
 godot --path . -- --shots=.shots     # save a PNG of every state, then quit
 ```
 
@@ -50,5 +51,5 @@ godot --headless --path . --script tests/run.gd     # exit code 1 on failure
 
 - The test run prints `0 failed`.
 - A rule change in `sim.gd` or a change to how `gore.gd` cuts has a test in `tests/run.gd`.
-- Anything visible was looked at: run `--shots` and open title, hands, fight, bound, over, arm, wounds, spray, slices, blood, two, paused.
+- Anything visible was looked at: run `--shots` and open title, hands, fight, first, bound, over, arm, wounds, spray, slices, blood, two, paused.
 - The controls on the title card (`HELP` in `main.gd`) still match `_unhandled_input` and `_player`, and the bottom-bar hints (`_hint_text`) still say true things.
