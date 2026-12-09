@@ -13,6 +13,9 @@ func _init() -> void:
 		"raising_the_hands_levels_a_tilted_blade_about_its_tip",
 		"hands_brought_to_the_contact_take_the_leverage",
 		"two_ais_fight_and_nothing_blows_up",
+		"the_player_turns_to_the_foe_it_locks_on_to",
+		"the_lock_leaves_a_fallen_foe_for_the_one_standing",
+		"one_against_two_runs_to_a_finish",
 	]:
 		var before := _failures
 		call("_" + test)
@@ -36,7 +39,7 @@ func _run(w: Sim, seconds: float, ia: Callable, ib: Callable, each := Callable()
 	var got := []
 	var t := 0.0
 	while t < seconds:
-		w.step(ia.call(t), ib.call(t))
+		w.step([ia.call(t), ib.call(t)])
 		for hit in w.hits:
 			got.append(hit.on)
 		if each.is_valid():
@@ -70,8 +73,11 @@ func _a_blade_laid_slowly_on_the_body_does_not_cut() -> void:
 	w.b.dir = Sim.aim_dir(w.b, Vector2(0.9, 0.1)) # start out to the side, arms already extended
 	w.b.ext = 1.0
 	w.a.dir = Sim.aim_dir(w.a, Vector2(0, 1)) # defender's blade already raised, clear of both bodies
-	var got := _run(w, 4.0, func(_t): return _still(0, 1), func(t): return _still(0.9 - t * 0.4, 0.1, true))
+	var seen := {graze = false}
+	var got := _run(w, 4.0, func(_t): return _still(0, 1), func(t): return _still(0.9 - t * 0.4, 0.1, true),
+		func(): seen.graze = seen.graze or w.grazes.has(w.b))
 	_check(got.is_empty(), "nobody is hit")
+	_check(seen.graze, "the touch is reported as a graze")
 
 
 func _in_a_bind_the_blade_met_nearer_its_grip_gives_way_less() -> void:
@@ -136,7 +142,7 @@ func _two_ais_fight_and_nothing_blows_up() -> void:
 	var finite := true
 	var t := 0.0
 	while t < 120.0:
-		w.step(a.think(w, w.a, w.b, Sim.TICK), b.think(w, w.b, w.a, Sim.TICK))
+		w.step([a.think(w, w.a, w.b, Sim.TICK), b.think(w, w.b, w.a, Sim.TICK)])
 		binds += 1 if w.contact else 0
 		finite = finite and (w.a.dir + w.b.dir + w.a.pos + w.b.pos).is_finite()
 		if not w.hits.is_empty():
@@ -148,3 +154,50 @@ func _two_ais_fight_and_nothing_blows_up() -> void:
 	_check(finite, "every position stays finite")
 	_check(binds > 100, "blades meet (%d bound ticks)" % binds)
 	_check(cuts > 3, "someone gets cut (%d rounds decided)" % cuts)
+
+
+func _the_player_turns_to_the_foe_it_locks_on_to() -> void:
+	var w := Sim.new(5.0, 2)
+	var me := w.fighters[0]
+	var to_second := (w.fighters[2].pos - me.pos).normalized()
+	_check(me.target == 1, "the lock starts on the first foe")
+	var switch := _still(0, 0.1)
+	switch.target = 2
+	w.step([switch, _still(0, 0.1), _still(0, 0.1)])
+	_check(me.target == 2, "the lock moves when asked")
+	_check(me.facing.angle_to(to_second) > 0.5, "the body has not snapped round yet")
+	for i in 60:
+		w.step([_still(0, 0.1), _still(0, 0.1), _still(0, 0.1)])
+	_check(me.facing.angle_to(to_second) < 0.01, "half a second later it faces the second foe")
+
+
+func _the_lock_leaves_a_fallen_foe_for_the_one_standing() -> void:
+	var w := Sim.new(5.0, 2)
+	w.fighters[1].alive = false
+	w.step([_still(0, 0.1), _still(0, 0.1), _still(0, 0.1)])
+	_check(w.fighters[0].target == 2, "the lock is on the second foe")
+	var back := _still(0, 0.1)
+	back.target = 1
+	w.step([back, _still(0, 0.1), _still(0, 0.1)])
+	_check(w.fighters[0].target == 2, "a fallen foe cannot be locked")
+
+
+func _one_against_two_runs_to_a_finish() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var w := Sim.new(5.0, 2)
+	var me := DuelAI.new(rng)
+	var foes := [DuelAI.new(rng, 1.0), DuelAI.new(rng, -1.0)]
+	var finite := true
+	var t := 0.0
+	while t < 120.0 and w.fighters[0].alive and (w.fighters[1].alive or w.fighters[2].alive):
+		var p := w.fighters[0]
+		var intents := [me.think(w, p, w.fighters[p.target], Sim.TICK)]
+		for k in 2:
+			intents.append(foes[k].think(w, w.fighters[k + 1], p, Sim.TICK, p.target == k + 1))
+		w.step(intents)
+		for f in w.fighters:
+			finite = finite and (f.dir + f.pos).is_finite()
+		t += Sim.TICK
+	_check(finite, "every position stays finite")
+	_check(t < 120.0, "the fight is decided inside two minutes (%.0f s)" % t)

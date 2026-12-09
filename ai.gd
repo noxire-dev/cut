@@ -29,19 +29,23 @@ var open := 0.0
 var strafe := 1.0
 
 
-func _init(rng_: RandomNumberGenerator = null) -> void:
+func _init(rng_: RandomNumberGenerator = null, side := 1.0) -> void:
 	rng = rng_ if rng_ else RandomNumberGenerator.new()
+	strafe = side
 	wait = 1.0 + rng.randf() * 1.5
 
 
-func think(w: Sim, me: Sim.Fighter, foe: Sim.Fighter, dt: float) -> Sim.Intent:
+## `engaged` is false for the one the player is not facing: it hangs back, works
+## round to the flank, and comes in less often, with a longer walk-in to warn of it.
+func think(w: Sim, me: Sim.Fighter, foe: Sim.Fighter, dt: float, engaged := true) -> Sim.Intent:
 	var gap := me.pos.distance_to(foe.pos)
 	var v := foe.tip - me.hilt
 	var f := v.dot(me.facing)
 	var r := v.dot(me.right)
 	var threat := Vector2(atan2(r, f) / Sim.YAW, atan2(v.y, Vector2(f, r).length()) / Sim.PITCH)
 	seen += (threat - seen) * minf(1.0, dt / 0.18)
-	bound = bound + dt if w.contact else 0.0
+	var bind := w.contact_of(me)
+	bound = bound + dt if bind else 0.0
 	open = open + dt if foe.dir.dot(foe.facing) < 0.3 else 0.0 # their point is off me
 	t += dt
 
@@ -50,15 +54,15 @@ func think(w: Sim, me: Sim.Fighter, foe: Sim.Fighter, dt: float) -> Sim.Intent:
 	match state:
 		GUARD:
 			aim = aim.move_toward(GUARD_AIM + seen * 0.6, 3.0 * dt) # put the blade between theirs and me
-			out.move = Vector2(strafe * 0.25, clampf((gap - 2.0) * 2.0, -1.0, 1.0))
+			out.move = Vector2(strafe * (0.25 if engaged else 0.6), clampf((gap - (2.0 if engaged else 2.7)) * 2.0, -1.0, 1.0))
 			if bound > 0.4: # in a long bind, bring the hands to the contact and take the leverage
-				var at := w.contact.point - (me.pos + Vector3.UP * 1.2)
+				var at := bind.point - (me.pos + Vector3.UP * 1.2)
 				grip = Vector2(at.dot(me.right), at.y) / Sim.HANDS
-			if rng.randf() < dt * 0.3:
+			if engaged and rng.randf() < dt * 0.3:
 				strafe = -strafe
-			if gap < 2.4:
-				wait -= dt
-			if wait <= 0.0 or (open > 0.25 and gap < 2.2):
+			if gap < 3.0:
+				wait -= dt if engaged else dt * 0.45
+			if wait <= 0.0 or (engaged and open > 0.25 and gap < 2.2):
 				state = WINDUP
 				t = 0.0
 				attack = ATTACKS[rng.randi() % ATTACKS.size()]
@@ -66,7 +70,7 @@ func think(w: Sim, me: Sim.Fighter, foe: Sim.Fighter, dt: float) -> Sim.Intent:
 			aim = aim.move_toward(attack[0], 6.0 * dt)
 			grip = attack[2] if attack.size() > 2 else Vector2.ZERO
 			out.move.y = 1.0 if gap > 1.4 else 0.0
-			if t > 0.38:
+			if t > 0.38 and (gap < 1.7 or t > 0.9):
 				state = CUT
 				t = 0.0
 		CUT:

@@ -1,6 +1,6 @@
 class_name Sim
 extends RefCounted
-## The duel, with no rendering and no input: two fighters, two blades, fixed ticks.
+## The fight, with no rendering and no input: fighters, blades, fixed ticks.
 ## A blade is a unit direction on a spring toward where its fighter aims. Blades
 ## collide as line segments, so a guard is geometry and a bind is two springs
 ## pushing through one contact point.
@@ -26,6 +26,7 @@ const WALK := 1.8
 const REACH := 0.4 ## how far the arms extend
 const HANDS := Vector2(0.3, 0.35) ## metres the hands travel sideways and up at hands = +-1
 const HAND_SPEED := 2.0 ## m/s
+const TURN := 8.0 ## rad/s a fighter turns to face a new target
 
 
 class Intent:
@@ -36,6 +37,7 @@ class Intent:
 	## -1..1, where the hands go. The tip keeps aiming at the same point, so moving
 	## the hands turns the blade about its tip: raise them and a tilted blade levels.
 	var hands := Vector2.ZERO
+	var target := -1 ## index of the fighter to lock on to, -1 to keep the current one
 
 	func _init(aim_ := Vector2(0.0, 0.1), extend_ := false) -> void:
 		aim = aim_
@@ -56,11 +58,15 @@ class Fighter:
 	var hands := Vector2.ZERO ## metres off the neutral grip: x right, y up
 	var draw := 0.0 ## metres the grip pulls back along the blade so the tip stays on its spot
 	var alive := true
+	var team := 0
+	var target := 0 ## index of the fighter it faces
 
 
 ## arm: distance from the grip point to the contact, along that fighter's blade.
 ## The smaller arm has the leverage.
 class Contact:
+	var a: Fighter
+	var b: Fighter
 	var point: Vector3
 	var force: float
 	var arm_a: float
@@ -73,19 +79,33 @@ class Hit:
 	var point: Vector3
 
 
-var a := Fighter.new()
-var b := Fighter.new()
-var contact: Contact = null
+var fighters: Array[Fighter] = [] ## fighters[0] is the player, the rest are against it
+var contacts: Array[Contact] = []
 var hits: Array[Hit] = [] ## the hits that landed during the last step
-var _last_n := Vector3.ZERO
-var _near := false
+var grazes: Array[Fighter] = [] ## whose blade lay on a body too slowly to cut, during the last step
+var _sides := {} ## pair -> contact normal, kept only while the two blades are near
+
+var a: Fighter:
+	get: return fighters[0]
+var b: Fighter:
+	get: return fighters[1]
+var contact: Contact: ## the player's bind, if any
+	get: return contact_of(fighters[0])
 
 
-func _init(gap := 5.0) -> void:
-	a.pos = Vector3(0, 0, gap / 2.0)
-	b.pos = Vector3(0, 0, -gap / 2.0)
-	_face()
-	for f: Fighter in [a, b]:
+func _init(gap := 5.0, foes := 1) -> void:
+	var player := Fighter.new()
+	player.pos = Vector3(0, 0, gap / 2.0)
+	player.target = 1
+	fighters.append(player)
+	for k in foes:
+		var angle := (k - (foes - 1) / 2.0) * 0.9
+		var foe := Fighter.new()
+		foe.pos = player.pos + Vector3(sin(angle), 0, -cos(angle)) * gap
+		foe.team = 1
+		fighters.append(foe)
+	_face(0.0)
+	for f in fighters:
 		f.dir = aim_dir(f, Vector2(0.0, 0.1))
 		_hold(f, 0.0)
 
@@ -101,21 +121,50 @@ static func target_dir(f: Fighter, aim: Vector2) -> Vector3:
 	return (aim_dir(f, aim) * (BLADE - GRIP) - f.right * f.hands.x - Vector3.UP * f.hands.y).normalized()
 
 
-## Advance one tick.
-func step(ia: Intent, ib: Intent, dt := TICK) -> void:
+func contact_of(f: Fighter) -> Contact:
+	for c in contacts:
+		if c.a == f or c.b == f:
+			return c
+	return null
+
+
+## Advance one tick. One Intent per fighter, in order.
+func step(intents: Array, dt := TICK) -> void:
 	hits = []
+	grazes = []
 	for i in SUBSTEPS:
-		_substep(ia, ib, dt / SUBSTEPS)
+		_substep(intents, dt / SUBSTEPS)
 
 
-func _face() -> void:
-	var d := b.pos - a.pos
-	d.y = 0.0
-	d = d.normalized()
-	a.facing = d
-	a.right = d.cross(Vector3.UP)
-	b.facing = -d
-	b.right = -a.right
+## Turn each fighter toward its target, at once when h is 0.
+func _face(h: float) -> void:
+	for f in fighters:
+		if not f.alive:
+			continue
+		var want := fighters[f.target].pos - f.pos
+		want.y = 0.0
+		if want.length() < 1e-6:
+			continue
+		want = want.normalized()
+		if h > 0.0:
+			var turn := f.facing.signed_angle_to(want, Vector3.UP)
+			want = f.facing.rotated(Vector3.UP, clampf(turn, -TURN * h, TURN * h))
+		f.facing = want
+		f.right = want.cross(Vector3.UP)
+
+
+## Take the lock the fighter asked for, or move it off a fallen target to the nearest one standing.
+func _retarget(f: Fighter, wanted: int) -> void:
+	if wanted >= 0 and wanted < fighters.size() and fighters[wanted].alive and fighters[wanted].team != f.team:
+		f.target = wanted
+	if fighters[f.target].alive:
+		return
+	var nearest := INF
+	for k in fighters.size():
+		var other := fighters[k]
+		if other.alive and other.team != f.team and other.pos.distance_to(f.pos) < nearest:
+			nearest = other.pos.distance_to(f.pos)
+			f.target = k
 
 
 func _hold(f: Fighter, h: float) -> void:
@@ -150,7 +199,7 @@ static func _closest(p1: Vector3, q1: Vector3, p2: Vector3, q2: Vector3) -> Arra
 	return [s, t, p1 + d1 * s, p2 + d2 * t]
 
 
-static func _strike(x: Fighter, y: Fighter) -> Hit:
+func _strike(x: Fighter, y: Fighter) -> Hit:
 	var from := x.hilt + x.dir * (BLADE * 0.2)
 	# [low, high, radius]: torso, head
 	for part: Array in [[0.9, 1.42, 0.19], [1.58, 1.66, 0.12]]:
@@ -166,31 +215,38 @@ static func _strike(x: Fighter, y: Fighter) -> Hit:
 			hit.on = y
 			hit.point = on_blade
 			return hit
+		if not grazes.has(x):
+			grazes.append(x)
 	return null
 
 
-func _substep(ia: Intent, ib: Intent, h: float) -> void:
-	var fs: Array[Fighter] = [a, b]
-	var ins: Array[Intent] = [ia, ib]
+func _substep(ins: Array, h: float) -> void:
+	var n := fighters.size()
 
-	for k in 2:
-		var f := fs[k]
+	for k in n:
+		var f := fighters[k]
+		var i: Intent = ins[k]
 		f.body_vel = Vector3.ZERO
 		if not f.alive:
 			continue
-		f.body_vel = (f.facing * ins[k].move.y + f.right * ins[k].move.x).limit_length(1.0) * WALK
+		_retarget(f, i.target)
+		f.body_vel = (f.facing * i.move.y + f.right * i.move.x).limit_length(1.0) * WALK
 		f.pos += f.body_vel * h
-	var gap := a.pos.distance_to(b.pos)
-	if gap < 0.9:
-		var push := (a.pos - b.pos).normalized() * ((0.9 - gap) / 2.0)
-		a.pos += push
-		b.pos -= push
-	_face()
+	for i in n:
+		for j in range(i + 1, n):
+			var x := fighters[i]
+			var y := fighters[j]
+			var gap := x.pos.distance_to(y.pos)
+			if x.alive and y.alive and gap < 0.9:
+				var push := (x.pos - y.pos).normalized() * ((0.9 - gap) / 2.0)
+				x.pos += push
+				y.pos -= push
+	_face(h)
 
-	var acc: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
-	for k in 2:
-		var f := fs[k]
-		var i := ins[k]
+	var acc: Array[Vector3] = []
+	for k in n:
+		var f := fighters[k]
+		var i: Intent = ins[k]
 		f.ext += clampf((1.0 if f.alive and i.extend else 0.0) - f.ext, -4.0 * h, 9.0 * h)
 		var spring := 40.0 if not f.alive else (SPRING * BRACE if i.brace else SPRING)
 		var reach := i.hands.clamp(-Vector2.ONE, Vector2.ONE) * HANDS if f.alive else Vector2.ZERO
@@ -199,52 +255,70 @@ func _substep(ia: Intent, ib: Intent, h: float) -> void:
 		var to_spot := aim_dir(f, i.aim) * (BLADE - GRIP) - f.right * f.hands.x - Vector3.UP * f.hands.y
 		f.draw = move_toward(f.draw, BLADE - GRIP - to_spot.length() if f.alive else 0.0, HAND_SPEED * h)
 		_hold(f, h)
-		acc[k] = (target - f.dir) * spring - f.vel * (1.7 * sqrt(spring))
+		acc.append((target - f.dir) * spring - f.vel * (1.7 * sqrt(spring)))
 
-	contact = null
-	if a.alive and b.alive:
-		var c := _closest(a.hilt, a.tip, b.hilt, b.tip)
-		var s: float = c[0]
-		var t: float = c[1]
-		var n: Vector3 = c[2] - c[3]
-		var d := n.length()
-		if d > 1e-6:
-			n /= d
-		else:
-			n = _last_n if _near else Vector3.UP
-		# A normal that flips between substeps, away from either tip, means the
-		# blades passed through each other. Keep the old side and call it depth.
-		var interior := s > 0.02 and s < 0.98 and t > 0.02 and t < 0.98
-		if _near and interior and d < 0.2 and n.dot(_last_n) < -0.3:
-			n = _last_n
-			d = -d
-		_near = d < 0.4
-		_last_n = n
-		var depth := THICKNESS - d
-		if depth > 0.0:
-			var arm_a := s * BLADE - GRIP - a.draw
-			var arm_b := t * BLADE - GRIP - b.draw
-			var closing := (a.hilt_vel + a.vel * (s * BLADE) - b.hilt_vel - b.vel * (t * BLADE)).dot(n)
+	contacts = []
+	for i in n:
+		for j in range(i + 1, n):
+			var x := fighters[i]
+			var y := fighters[j]
+			if x.team == y.team or not x.alive or not y.alive:
+				continue
+			var pair := i * 16 + j
+			var near: bool = _sides.has(pair)
+			var last_n: Vector3 = _sides.get(pair, Vector3.UP)
+			var c := _closest(x.hilt, x.tip, y.hilt, y.tip)
+			var s: float = c[0]
+			var t: float = c[1]
+			var normal: Vector3 = c[2] - c[3]
+			var d := normal.length()
+			if d > 1e-6:
+				normal /= d
+			else:
+				normal = last_n
+			# A normal that flips between substeps, away from either tip, means the
+			# blades passed through each other. Keep the old side and call it depth.
+			var interior := s > 0.02 and s < 0.98 and t > 0.02 and t < 0.98
+			if near and interior and d < 0.2 and normal.dot(last_n) < -0.3:
+				normal = last_n
+				d = -d
+			if d < 0.4:
+				_sides[pair] = normal
+			else:
+				_sides.erase(pair)
+			var depth := THICKNESS - d
+			if depth <= 0.0:
+				continue
+			var arm_x := s * BLADE - GRIP - x.draw
+			var arm_y := t * BLADE - GRIP - y.draw
+			var closing := (x.hilt_vel + x.vel * (s * BLADE) - y.hilt_vel - y.vel * (t * BLADE)).dot(normal)
 			var force := clampf(CONTACT_K * depth - CONTACT_C * closing, 0.0, CONTACT_MAX)
-			acc[0] += n * (force * arm_a * LEVERAGE)
-			acc[1] -= n * (force * arm_b * LEVERAGE)
-			contact = Contact.new()
-			contact.point = (c[2] + c[3]) * 0.5
-			contact.force = force
-			contact.arm_a = arm_a
-			contact.arm_b = arm_b
+			acc[i] += normal * (force * arm_x * LEVERAGE)
+			acc[j] -= normal * (force * arm_y * LEVERAGE)
+			var bind := Contact.new()
+			bind.a = x
+			bind.b = y
+			bind.point = (c[2] + c[3]) * 0.5
+			bind.force = force
+			bind.arm_a = arm_x
+			bind.arm_b = arm_y
+			contacts.append(bind)
 
-	for k in 2:
-		var f := fs[k]
+	for k in n:
+		var f := fighters[k]
 		f.vel += acc[k] * h
 		f.vel -= f.dir * f.vel.dot(f.dir)
-		if f.alive and ins[k].brace:
+		if f.alive and (ins[k] as Intent).brace:
 			f.vel = f.vel.limit_length(BRACE_TOP_SPEED)
 		f.dir = (f.dir + f.vel * h).normalized()
 
-	if a.alive and b.alive:
-		for hit: Hit in [_strike(a, b), _strike(b, a)]:
-			if hit == null:
-				continue
-			hit.on.alive = false
-			hits.append(hit)
+	var landed: Array[Hit] = []
+	for x in fighters:
+		for y in fighters:
+			if x.alive and y.alive and x.team != y.team:
+				var hit := _strike(x, y)
+				if hit:
+					landed.append(hit)
+	for hit in landed: # after the loop, so two fighters can cut each other in the same instant
+		hit.on.alive = false
+		hits.append(hit)

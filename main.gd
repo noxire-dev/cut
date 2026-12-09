@@ -1,20 +1,20 @@
 extends Node3D
 ## View, input and sound around the sim. Nothing here decides who gets cut.
 ##
-## User args (after `--`): --demo plays AI against AI; --shots=<dir> saves a
-## screenshot of each state there and quits.
+## User args (after `--`): --demo plays AI against AI; --foes=2 starts against
+## two; --shots=<dir> saves a screenshot of each state there and quits.
 
 const IVORY := Color(0.91, 0.89, 0.85)
-const HELP := """MOUSE     the tip of your sword
-LEFT BUTTON     extend the arms, so a cut or thrust reaches
-RIGHT BUTTON     brace: win the push, too slow to cut
-SHIFT + MOUSE     move your hands. The tip stays, the blade turns about it
-SPACE   hands back to centre
-W A S D   step          R   new round          ESC   pause
+const HELP := """MOUSE   the tip of your sword
+LEFT BUTTON   extend the arms, so a cut or thrust reaches
+RIGHT BUTTON   brace: win the push, too slow to cut
+SHIFT + MOUSE   move your hands, the tip stays          SPACE   hands back to centre
+W A S D   step          Q  or  WHEEL   face the other man
+1  /  2   one or two ronin          R   new round          ESC   pause
+-  /  =   mouse speed          H   hints          F11   fullscreen
 
 A blade in the way stops a blade.
 Meet his near your hands and you move him.
-Raise the hilt to level a tilted blade, then slide along his or come in under it.
 
 click to draw"""
 
@@ -23,27 +23,41 @@ click to draw"""
 @onready var _score_label: Label = $HUD/Top/Score
 @onready var _hint: Label = $HUD/Bottom/Hint
 @onready var _reticle: Control = $HUD/Aim
+@onready var _edges: Control = $HUD/Edges
 @onready var _card: ColorRect = $HUD/Card
 @onready var _kanji: Label = $HUD/Card/Box/Kanji
 @onready var _line: Label = $HUD/Card/Box/Line
 @onready var _help: Label = $HUD/Card/Box/Help
 
-var _world := Sim.new()
-var _foe := DuelAI.new()
-var _stand := DuelAI.new() ## plays the player's side in --demo
+var _foes := 1
+var _world: Sim
+var _ais: Array[DuelAI] = [] ## one per foe
+var _stand: DuelAI ## plays the player's side in --demo
 var _views: Array[FighterView] = []
 var _sfx := Sfx.new()
-var _spark := MeshInstance3D.new()
+var _spark := MeshInstance3D.new() ## glows where the blades touch
+var _mark := MeshInstance3D.new() ## floats over the man you are facing, when there are two
+var _sparks: CPUParticles3D
+var _blood: CPUParticles3D
+var _dust: CPUParticles3D
+
 var _demo := false
 var _started := false
 var _aim := Vector2(0.0, 0.1)
 var _hands := Vector2.ZERO ## -1..1, moved with Shift held
+var _switch := -1 ## fighter index to lock on to next tick
+var _speed := 1.0 ## mouse speed multiplier
+var _hints := true
+var _toast := ""
+var _toast_left := 0.0
+
+var _over := 0.0 ## seconds since the round ended, 0 while fighting
+var _score := Vector2i.ZERO ## x you, y them
+var _shake := 0.0
+var _freeze := 0.0 ## seconds of hit-stop left
+var _was_bound := false
 var _arm := 0.0 ## last tick's lever arm, to hear the contact slide
 var _slide := 0.0 ## m/s the contact is travelling along the player's blade
-var _over := 0.0 ## seconds since the round ended, 0 while fighting
-var _score := Vector2i.ZERO ## x you, y him
-var _shake := 0.0
-var _was_bound := false
 var _look := Vector3(0, 1.25, 0)
 var _pose: Sim.Intent = null ## --shots only: holds the player in a fixed stance
 
@@ -51,27 +65,71 @@ var _pose: Sim.Intent = null ## --shots only: holds the player in a fixed stance
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	_demo = "--demo" in args
+	_foes = 2 if "--foes=2" in args else 1
 	_started = _demo
 	add_child(_sfx)
-	for color: Color in [Color(0.08, 0.08, 0.08), Color(0.87, 0.87, 0.87)]:
+	for color: Color in [Color(0.08, 0.08, 0.08), Color(0.87, 0.87, 0.87), Color(0.62, 0.62, 0.62)]:
 		var view := FighterView.new(color)
 		add_child(view)
 		_views.append(view)
 
-	var dot := SphereMesh.new()
-	dot.radius = 0.03
-	dot.height = 0.06
-	var glow := StandardMaterial3D.new()
-	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_spark.mesh = dot
-	_spark.material_override = glow
-	add_child(_spark)
+	_spark.mesh = _ball(0.03)
+	_mark.mesh = _ball(0.035)
+	_sparks = _burst(Color.WHITE, 16, 0.35, 5.0)
+	_blood = _burst(Color(0.02, 0.02, 0.02), 48, 0.9, 3.5)
+	_dust = _burst(Color(0.9, 0.9, 0.9, 0.5), 90, 6.0, 3.0)
+	_dust.one_shot = false
+	_dust.explosiveness = 0.0
+	_dust.gravity = Vector3.ZERO
+	_dust.direction = Vector3(1.0, 0.05, 0.35)
+	_dust.spread = 8.0
+	_dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_dust.emission_box_extents = Vector3(14, 1.4, 14)
+	for node in [_spark, _mark, _sparks, _blood, _dust]:
+		add_child(node)
+	_dust.emitting = true
 
 	_plant_trunks()
 	_reticle.draw.connect(_draw_reticle)
+	_edges.draw.connect(_draw_edges)
+	_reset()
 	for arg in args:
 		if arg.begins_with("--shots="):
 			_take_shots(arg.trim_prefix("--shots="))
+
+
+func _ball(radius: float) -> SphereMesh:
+	var ball := SphereMesh.new()
+	ball.radius = radius
+	ball.height = radius * 2.0
+	ball.radial_segments = 8
+	ball.rings = 4
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ball.material = glow
+	return ball
+
+
+## A puff of small flecks thrown out at once: sparks, blood. Also the drifting dust.
+func _burst(color: Color, amount: int, life: float, speed: float) -> CPUParticles3D:
+	var fleck := _ball(0.012)
+	(fleck.material as StandardMaterial3D).albedo_color = color
+	if color.a < 1.0:
+		(fleck.material as StandardMaterial3D).transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var puff := CPUParticles3D.new()
+	puff.mesh = fleck
+	puff.amount = amount
+	puff.lifetime = life
+	puff.one_shot = true
+	puff.emitting = false
+	puff.explosiveness = 1.0
+	puff.direction = Vector3.UP
+	puff.spread = 180.0
+	puff.initial_velocity_min = speed * 0.3
+	puff.initial_velocity_max = speed
+	puff.scale_amount_min = 0.5
+	puff.scale_amount_max = 1.6
+	return puff
 
 
 ## Bare trunks, so stepping around him reads against something.
@@ -101,25 +159,49 @@ func _running() -> bool:
 	return _demo or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 
 
+func _say(text: String) -> void:
+	_toast = text
+	_toast_left = 1.6
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	var held := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-	if event is InputEventMouseButton and event.pressed and not held and not _demo:
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-		_started = true
+	if event is InputEventMouseButton and event.pressed:
+		if not held and not _demo:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			_started = true
+		elif event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			_face_next()
 	elif event is InputEventMouseMotion and held:
 		var moved: Vector2 = event.screen_relative
-		var step := Vector2(moved.x, -moved.y) / 360.0
+		var step := Vector2(moved.x, -moved.y) / 360.0 * _speed
 		if Input.is_physical_key_pressed(KEY_SHIFT):
 			_hands = (_hands + step).clamp(-Vector2.ONE, Vector2.ONE)
 		else:
 			_aim = (_aim + step).clamp(-Vector2.ONE, Vector2.ONE)
 	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == KEY_R:
-			_reset()
-		elif event.physical_keycode == KEY_SPACE:
-			_hands = Vector2.ZERO
-		elif event.physical_keycode == KEY_ESCAPE:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		match event.physical_keycode:
+			KEY_R:
+				_reset()
+			KEY_SPACE:
+				_hands = Vector2.ZERO
+			KEY_Q:
+				_face_next()
+			KEY_1, KEY_2:
+				_foes = 1 if event.physical_keycode == KEY_1 else 2
+				_reset()
+				_say("ONE RONIN" if _foes == 1 else "TWO RONIN")
+			KEY_H:
+				_hints = not _hints
+				_say("HINTS ON" if _hints else "HINTS OFF")
+			KEY_MINUS, KEY_EQUAL:
+				_speed = clampf(_speed * (1.15 if event.physical_keycode == KEY_EQUAL else 1.0 / 1.15), 0.3, 3.0)
+				_say("MOUSE SPEED  %.1f" % _speed)
+			KEY_F11:
+				var full := get_window().mode == Window.MODE_FULLSCREEN
+				get_window().mode = Window.MODE_WINDOWED if full else Window.MODE_FULLSCREEN
+			KEY_ESCAPE:
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func _notification(what: int) -> void:
@@ -127,10 +209,22 @@ func _notification(what: int) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
+## Lock on to the next foe still standing.
+func _face_next() -> void:
+	var now := _world.a.target
+	for hop in range(1, _foes):
+		var index := 1 + (now - 1 + hop) % _foes
+		if _world.fighters[index].alive:
+			_switch = index
+			return
+
+
 func _player() -> Sim.Intent:
 	var intent := Sim.Intent.new(_aim, Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
 	intent.brace = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 	intent.hands = _hands
+	intent.target = _switch
+	_switch = -1
 	intent.move = Vector2(
 		float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S)))
@@ -138,66 +232,119 @@ func _player() -> Sim.Intent:
 
 
 func _reset() -> void:
-	_world = Sim.new()
-	_foe = DuelAI.new()
+	_world = Sim.new(5.0, _foes)
 	_stand = DuelAI.new()
+	_ais.clear()
+	for k in _foes:
+		_ais.append(DuelAI.new(null, 1.0 if k == 0 else -1.0))
 	_aim = Vector2(0.0, 0.1)
 	_hands = Vector2.ZERO
 	_over = 0.0
-	for view in _views:
-		view.clear()
+	_was_bound = false
+	for k in _views.size():
+		_views[k].visible = k <= _foes
+		_views[k].clear()
+
+
+func _standing() -> int:
+	var count := 0
+	for k in range(1, _world.fighters.size()):
+		count += 1 if _world.fighters[k].alive else 0
+	return count
 
 
 ## The sim ticks here, once per physics frame (120 Hz, set in project.godot).
 func _physics_process(delta: float) -> void:
 	if not _running():
 		return
+	if _freeze > 0.0: # hit-stop: the world holds for a few frames on a hard clash or a cut
+		_freeze -= delta
+		return
 	if _over > 0.0:
 		_over += delta
 		if _over > 2.6:
 			_reset()
 			return
-	var a := _world.a
-	var b := _world.b
-	var mine := _pose if _pose else (_stand.think(_world, a, b, Sim.TICK) if _demo else _player())
-	var slow := _over > 0.0 and _over < 0.9 # the cut lands in slow motion
-	_world.step(mine, _foe.think(_world, b, a, Sim.TICK), Sim.TICK * (0.25 if slow else 1.0))
+	var me := _world.a
+	var mine := _pose if _pose else (_stand.think(_world, me, _world.fighters[me.target], Sim.TICK) if _demo else _player())
+	var intents: Array = [mine]
+	var alone := _standing() == 1
+	for k in _foes:
+		intents.append(_ais[k].think(_world, _world.fighters[k + 1], me, Sim.TICK, alone or me.target == k + 1))
+	var slow := _over > 0.0 and _over < 0.9 # the last cut lands in slow motion
+	_world.step(intents, Sim.TICK * (0.25 if slow else 1.0))
 
-	if _world.contact and not _was_bound:
-		_sfx.ring(clampf(_world.contact.force / 2500.0, 0.05, 0.5))
-		_shake = maxf(_shake, clampf(_world.contact.force / 40000.0, 0.0, 0.06))
-	_slide = absf(_world.contact.arm_a - _arm) / delta if _world.contact and _was_bound else 0.0
-	_arm = _world.contact.arm_a if _world.contact else 0.0
-	_was_bound = _world.contact != null
+	var bind := _world.contact
+	if bind and not _was_bound:
+		_sfx.ring(clampf(bind.force / 2500.0, 0.05, 0.5))
+		_shake = maxf(_shake, clampf(bind.force / 40000.0, 0.0, 0.06))
+		if bind.force > 1200.0:
+			_sparks.position = bind.point
+			_sparks.restart()
+			_freeze = 0.03
+	_slide = absf(bind.arm_a - _arm) / delta if bind and _was_bound else 0.0
+	_arm = bind.arm_a if bind else 0.0
+	_was_bound = bind != null
+	if _world.grazes.has(me) and not _demo:
+		_say("TOO SLOW TO CUT  ·  swing through him, or hold LEFT and drive the point in")
 
-	if not _world.hits.is_empty() and _over == 0.0:
-		_over = 0.0001
-		_score += Vector2i(0 if b.alive else 1, 0 if a.alive else 1)
-		_sfx.thud()
-		_shake = 0.12
-		_flash.color.a = 0.4
-		if not a.alive and not b.alive:
-			_show_card("相打ち", "BOTH FELL", "", true)
-		elif not b.alive:
-			_show_card("勝", "YOU CUT HIM DOWN", "", true)
-		else:
-			_show_card("敗", "YOU WERE CUT DOWN", "", true)
+	if _world.hits.is_empty():
+		return
+	_blood.position = _world.hits[0].point
+	_blood.restart()
+	_sfx.thud()
+	_shake = 0.12
+	_freeze = 0.07
+	if _over > 0.0 or (me.alive and _standing() > 0):
+		return # one of two is down and the fight goes on
+	_over = 0.0001
+	_score += Vector2i(1 if me.alive else 0, 0 if me.alive else 1)
+	_flash.color.a = 0.4
+	if not me.alive and _standing() == 0:
+		_show_card("相打ち", "BOTH FELL", "", true)
+	elif me.alive:
+		_show_card("勝", "YOU CUT HIM DOWN" if _foes == 1 else "YOU CUT THEM DOWN", "", true)
+	else:
+		_show_card("敗", "YOU WERE CUT DOWN", "", true)
 
 
 func _show_card(kanji: String, line: String, help := "", banner := false) -> void:
 	_card.visible = true
-	_card.color.a = 0.0 if banner else 0.72
+	_card.color.a = 0.35 if banner else 0.72
 	_kanji.text = kanji
 	_line.text = line
 	_help.text = help
 	_help.visible = help != ""
 
 
+## One line under the picture that says what the moment is asking for.
+func _hint_text() -> String:
+	if _demo:
+		return "DEMO  ·  AI AGAINST AI"
+	if not _running():
+		return ""
+	if _toast_left > 0.0:
+		return _toast
+	if not _hints or _over > 0.0:
+		return ""
+	var me := _world.a
+	var foe := _world.fighters[me.target]
+	var gap := me.pos.distance_to(foe.pos)
+	var other := "          Q  faces the other man" if _standing() > 1 else ""
+	if _world.contact:
+		return "BOUND  ·  aim past his blade  ·  RIGHT braces  ·  SHIFT moves your hands to the contact"
+	if _ais[me.target - 1].state == DuelAI.RECOVER and gap < 2.4:
+		return "HE IS OPEN"
+	if gap > 2.3:
+		return "W  closes the distance" + other
+	return "hold LEFT and swing through him" + other
+
+
 func _process(delta: float) -> void:
 	var running := _running()
-	var a := _world.a
-	var b := _world.b
-	var contact := _world.contact
+	var me := _world.a
+	var foe := _world.fighters[me.target]
+	var bind := _world.contact
 
 	if _over == 0.0:
 		if not _started:
@@ -208,24 +355,32 @@ func _process(delta: float) -> void:
 			_card.visible = false
 	_reticle.visible = running
 	_reticle.queue_redraw()
-	_score_label.text = "YOU    %d  —  %d    RONIN" % [_score.x, _score.y]
-	_hint.text = "DEMO  ·  AI AGAINST AI" if _demo else ("BOUND" if contact else "")
+	_edges.visible = running
+	_edges.queue_redraw()
+	_toast_left -= delta
+	_score_label.text = "YOU    %d  —  %d    RONIN" % [_score.x, _score.y] + ("  ×2" if _foes == 2 else "")
+	_hint.text = _hint_text()
 	_flash.color.a = move_toward(_flash.color.a, 0.0, delta / 1.5)
 
-	_views[0].show_fighter(a, delta)
-	_views[1].show_fighter(b, delta)
-	_spark.visible = contact != null
-	if contact:
-		_spark.position = contact.point
-		_spark.scale = Vector3.ONE * (0.6 + sqrt(contact.force) / 25.0)
-	_sfx.bind(contact.force if contact and running else 0.0, _slide, delta)
+	for k in _world.fighters.size():
+		_views[k].show_fighter(_world.fighters[k], delta)
+	_spark.visible = bind != null
+	if bind:
+		_spark.position = bind.point
+		_spark.scale = Vector3.ONE * (0.6 + sqrt(bind.force) / 25.0)
+	_mark.visible = running and _standing() > 1
+	_mark.position = foe.pos + Vector3.UP * 1.95
+	_dust.position = me.pos + Vector3(-6, 1.5, 0)
+	_sfx.bind(bind.force if bind and running else 0.0, _slide, delta)
+	_sfx.swing((me.hilt_vel + me.vel * Sim.BLADE).length() if running and me.alive else 0.0, delta)
 
 	var ease := 1.0 - exp(-delta * 8.0)
-	_cam.position = _cam.position.lerp(a.pos - a.facing * 2.2 + a.right * 1.25 + Vector3.UP * 1.95, ease)
-	var between := a.pos.lerp(b.pos, 0.6)
+	_cam.position = _cam.position.lerp(me.pos - me.facing * 2.2 + me.right * 1.25 + Vector3.UP * 1.95, ease)
+	var between := me.pos.lerp(foe.pos, 0.6)
 	_look = _look.lerp(Vector3(between.x, 1.25, between.z), ease)
 	_shake *= exp(-delta * 9.0)
 	_cam.look_at(_look + Vector3(randf() - 0.5, randf() - 0.5, 0.0) * _shake)
+	_cam.fov = lerpf(_cam.fov, 50.0 if _standing() > 1 else 40.0, ease * 0.3) # wider while there are two to watch
 
 
 ## A small sword seen from behind: the square is your hands, the dot is the
@@ -245,6 +400,28 @@ func _draw_reticle() -> void:
 	if _world.contact:
 		_reticle.draw_circle(blade, 9.0, Color(1, 1, 1, 0.35))
 	_reticle.draw_circle(blade, 5.0, IVORY)
+
+
+## An arrow at the screen edge for a foe you are not facing and cannot see.
+## It fills in while he is winding up or cutting.
+func _draw_edges() -> void:
+	var size := _edges.size
+	for k in range(1, _world.fighters.size()):
+		var foe := _world.fighters[k]
+		if not foe.alive or k == _world.a.target:
+			continue
+		var chest := foe.pos + Vector3.UP * 1.3
+		var seen := not _cam.is_position_behind(chest) and Rect2(Vector2.ZERO, size).has_point(_cam.unproject_position(chest))
+		if seen:
+			continue
+		var side := signf((chest - _cam.global_position).dot(_cam.global_basis.x))
+		var tip := Vector2(size.x * (0.5 + side * 0.47), size.y * 0.5)
+		var arrow := PackedVector2Array([tip, tip + Vector2(-side * 22, -16), tip + Vector2(-side * 22, 16)])
+		if _ais[k - 1].state in [DuelAI.WINDUP, DuelAI.CUT]:
+			_edges.draw_colored_polygon(arrow, IVORY)
+		else:
+			arrow.append(tip)
+			_edges.draw_polyline(arrow, Color(IVORY, 0.6), 1.5, true)
 
 
 # --- screenshots of every state, for checking a change without playing ---
@@ -267,8 +444,12 @@ func _take_shots(dir: String) -> void:
 	while _over < 0.5:
 		await get_tree().process_frame
 	await _shot(dir, "over", 0)
+	_foes = 2
+	_reset()
+	while _world.a.pos.distance_to(_world.fighters[_world.a.target].pos) > 2.4:
+		await get_tree().process_frame
+	await _shot(dir, "two", 30)
 	_demo = false
-	_over = 0.0
 	await _shot(dir, "paused", 3)
 	get_tree().quit()
 

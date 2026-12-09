@@ -69,8 +69,10 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 	_fall = 0.0 if f.alive else minf(1.0, _fall + delta * 2.2)
 	_body.position = f.pos
 	_body.rotation = Vector3(-_fall * 1.45, atan2(f.facing.x, f.facing.z), 0.0)
-	_sword.position = f.hilt
-	_sword.basis = Basis(Quaternion(Vector3.UP, f.dir))
+	# A fallen fighter's sword drops and lies flat.
+	var flat := Vector3(f.dir.x, 0.0, f.dir.z).normalized()
+	_sword.position = f.hilt.lerp(Vector3(f.hilt.x, 0.03, f.hilt.z), _fall)
+	_sword.basis = Basis(Quaternion(Vector3.UP, f.dir.lerp(flat, _fall).normalized()))
 	for i in 2:
 		_arms[i].visible = f.alive
 		var shoulder := f.pos + Vector3.UP * 1.38 + f.right * (0.2 if i else -0.2)
