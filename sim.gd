@@ -210,6 +210,26 @@ func _hold(f: Fighter, h: float) -> void:
 		f.hilt_vel = (f.hilt - prev) / h
 
 
+## Which way, and how hard, the blade is pulled toward `target`: a vector across
+## the blade whose length is the angle left to turn. The turn is taken in yaw and
+## pitch, not by the shortest way round, so a mouse swept level carries the blade
+## level, and a wide wind-up pulls harder than a small correction. A straight
+## line to the target would pull a blade wound far back through its own hilt,
+## weakly, and send a sideways cut arcing over the top.
+func _pull(f: Fighter, target: Vector3) -> Vector3:
+	var yaw := atan2(f.dir.dot(f.right), f.dir.dot(f.facing))
+	var pitch := asin(clampf(f.dir.y, -1.0, 1.0))
+	var yaw_left := wrapf(atan2(target.dot(f.right), target.dot(f.facing)) - yaw, -PI, PI)
+	var pitch_left := asin(clampf(target.y, -1.0, 1.0)) - pitch
+	# A small step along that turn gives its direction on the sphere, with yaw
+	# counting for less the steeper the blade stands.
+	var step := 0.02
+	var near := (f.facing * (cos(pitch + pitch_left * step) * cos(yaw + yaw_left * step))
+		+ f.right * (cos(pitch + pitch_left * step) * sin(yaw + yaw_left * step))
+		+ Vector3.UP * sin(pitch + pitch_left * step))
+	return (near - f.dir) / step
+
+
 ## Closest points between segments p1-q1 and p2-q2 (Ericson, Real-Time Collision
 ## Detection). Returns [s, t, point on 1, point on 2].
 static func _closest(p1: Vector3, q1: Vector3, p2: Vector3, q2: Vector3) -> Array:
@@ -324,7 +344,7 @@ func _substep(ins: Array, h: float) -> void:
 		var to_spot := aim_dir(f, i.aim) * (BLADE - GRIP) - f.right * f.hands.x - Vector3.UP * f.hands.y
 		f.draw = move_toward(f.draw, BLADE - GRIP - to_spot.length() if f.alive else 0.0, HAND_SPEED * h)
 		_hold(f, h)
-		acc.append((target - f.dir) * spring - f.vel * (1.7 * sqrt(spring)))
+		acc.append(_pull(f, target) * spring - f.vel * (1.7 * sqrt(spring)))
 
 	contacts = []
 	for i in n:

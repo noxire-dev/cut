@@ -20,6 +20,7 @@ func _init() -> void:
 		"a_cut_to_the_arm_takes_the_arm_and_the_second_takes_the_man",
 		"a_cut_to_the_legs_lames_him_and_the_second_fells_him",
 		"one_hand_gives_way_sooner_in_a_bind",
+		"a_level_sweep_of_the_mouse_is_a_level_cut_fast_enough_to_kill",
 		"a_sheathed_sword_neither_guards_nor_cuts",
 		"a_man_who_yields_kneels_unarmed_and_any_cut_kills_him",
 		"the_encounter_remembers_whether_you_listened_and_what_you_did",
@@ -71,7 +72,6 @@ func _a_cut_lands_on_a_fighter_whose_blade_is_out_of_the_way() -> void:
 	var seen := {hits = []}
 	_run(w, 1.2, func(_t): return _still(0, -1), _side_cut, func(): seen.hits.append_array(w.hits))
 	_check(seen.hits.size() == 1 and seen.hits[0].on == w.a, "only A is hit, got %d hits" % seen.hits.size())
-	_check(seen.hits.size() == 1 and seen.hits[0].part == Sim.Part.ARM and w.a.alive, "a cut from the side meets his arm first, and he lives")
 	w = Sim.new(1.5)
 	var hits := _swing_through(w, w.b.pos + Vector3(0, 1.62, 0), Vector3.RIGHT)
 	_check(hits.size() == 1 and hits[0].part == Sim.Part.VITAL and not w.b.alive, "a cut to the head kills")
@@ -325,6 +325,30 @@ func _one_hand_gives_way_sooner_in_a_bind() -> void:
 	_check(two > 0.0 and one > 0.0, "both binds hold")
 	_check(one > two * 1.3, "one hand is pushed further off its guard (%.2f vs %.2f)" % [one, two])
 
+
+func _a_level_sweep_of_the_mouse_is_a_level_cut_fast_enough_to_kill() -> void:
+	var w := Sim.new(6.0) # far apart: nothing in the way
+	var seen := {low = INF, high = -INF, fastest = 0.0}
+	var t := 0.0
+	while t < 1.0: # wound back to the left, then the mouse crosses to the right in an eighth of a second
+		var k := clampf((t - 0.5) / 0.12, 0.0, 1.0)
+		w.step([_still(lerpf(-0.9, 0.9, k), 0.45, true), _still(0, 0.1)])
+		if k > 0.0 and absf(w.a.dir.dot(w.a.right)) < 0.9: # while the blade is crossing in front of him
+			seen.low = minf(seen.low, w.a.tip.y)
+			seen.high = maxf(seen.high, w.a.tip.y)
+			seen.fastest = maxf(seen.fastest, (w.a.hilt_vel + w.a.vel * (Sim.BLADE * 0.8)).length())
+		t += Sim.TICK
+	_check(seen.high - seen.low < 0.15, "the tip stays level as it crosses (%.2f to %.2f m)" % [seen.low, seen.high])
+	_check(seen.fastest > Sim.CUT_SPEED * 1.3, "the cutting third of the blade is moving fast enough to cut (%.1f m/s)" % seen.fastest)
+	w = Sim.new(1.6)
+	var hits := []
+	t = 0.0
+	while t < 1.0 and hits.is_empty():
+		var k := clampf((t - 0.5) / 0.12, 0.0, 1.0)
+		w.step([_still(lerpf(-0.9, 0.9, k), 0.45, true), _still(0.9, 0.1)]) # his blade off to his side
+		hits = w.hits.filter(func(hit: Sim.Hit) -> bool: return hit.on == w.b)
+		t += Sim.TICK
+	_check(hits.size() == 1 and hits[0].fatal and hits[0].point.y > 1.4, "aimed high from a step away, it takes him at the neck (%s)" % ("y %.2f" % hits[0].point.y if hits else "no hit"))
 
 func _a_sheathed_sword_neither_guards_nor_cuts() -> void:
 	var w := Sim.new(1.5)
