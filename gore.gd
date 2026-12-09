@@ -133,18 +133,26 @@ func _take(view: FighterView, names: Array, push: Vector3) -> Dictionary:
 	return bones
 
 
-## Turn a fighter who has just been felled into a ragdoll. A swing cuts through
-## him along its plane; a thrust leaves him whole, to crumple bleeding. With
-## `open` false he only falls: the wound that finished him was dealt with already.
-func kill(view: FighterView, hit: Sim.Hit, open := true) -> void:
-	var stains := view.stains()
+## His sword leaves his hands and falls. Does nothing if it already has.
+func disarm(view: FighterView, push := Vector3.UP * 0.5) -> void:
+	if view.dropped:
+		return
 	var sword := _gather(view.sword_pieces(), "sword")
 	sword.cuttable = false
 	sword.collision_mask = 1 # it starts inside his hands, so it only meets the ground
 	# Velocities are set outright: a new body's mass has not reached the physics server yet,
 	# so an impulse sized for it would throw it across the field.
-	sword.linear_velocity = Vector3.UP * 1.5 + hit.vel.normalized()
+	sword.linear_velocity = push
 	sword.angular_velocity = _wild() * 4.0
+	view.drop_sword()
+
+
+## Turn a fighter who has just been felled into a ragdoll. A swing cuts through
+## him along its plane; a thrust leaves him whole, to crumple bleeding. With
+## `open` false he only falls: the wound that finished him was dealt with already.
+func kill(view: FighterView, hit: Sim.Hit, open := true) -> void:
+	var stains := view.stains()
+	disarm(view, Vector3.UP * 1.5 + hit.vel.normalized())
 
 	var across := hit.dir.cross(hit.vel)
 	var cut := open and across.length() > hit.vel.length() * 0.35 # the edge was moving sideways

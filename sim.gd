@@ -31,6 +31,7 @@ const HAND_SPEED := 2.0 ## m/s
 const TURN := 8.0 ## rad/s a fighter turns to face a new target
 const ONE_HAND := 0.55 ## how much of the blade's strength one hand keeps
 const LAME := 0.35 ## how much of his walk a man on one leg keeps
+const KNEEL := 0.45 ## metres a man who has yielded sinks
 const HURT := 0.5 ## seconds after a hit in which he cannot be hit again: one swing, one wound
 
 enum Part { VITAL, ARM, LEG }
@@ -45,6 +46,8 @@ class Intent:
 	## the hands turns the blade about its tip: raise them and a tilted blade levels.
 	var hands := Vector2.ZERO
 	var target := -1 ## index of the fighter to lock on to, -1 to keep the current one
+	var sheathed := false ## the sword is in its scabbard: it guards nothing and cuts nothing
+	var give_up := false ## drop the sword and kneel. There is no taking it back
 
 	func _init(aim_ := Vector2(0.0, 0.1), extend_ := false) -> void:
 		aim = aim_
@@ -70,6 +73,8 @@ class Fighter:
 	var lame: bool: ## on one leg
 		get: return not (legs[0] and legs[1])
 	var hurt := 0.0 ## seconds left in which he cannot be hit again
+	var drawn := true ## his sword is in his hands
+	var yielded := false ## he has dropped it and knelt; any cut now kills him
 	var team := 0
 	var target := 0 ## index of the fighter it faces
 
@@ -234,16 +239,19 @@ func _strike(x: Fighter, y: Fighter) -> Hit:
 	var from := x.hilt + x.dir * (BLADE * 0.2)
 	# [from, to, radius, part, limb]. The vitals come first: a blade that is in the body
 	# and an arm at once has killed him. An arm is only hit by a blade that reaches it first.
+	var low := Vector3.UP * (KNEEL if y.yielded else 0.0)
 	var parts: Array[Array] = [
-		[y.pos + Vector3.UP * 0.9, y.pos + Vector3.UP * 1.42, 0.19, Part.VITAL, -1], # torso
-		[y.pos + Vector3.UP * 1.58, y.pos + Vector3.UP * 1.66, 0.12, Part.VITAL, -1], # head
+		[y.pos + Vector3.UP * 0.9 - low, y.pos + Vector3.UP * 1.42 - low, 0.19, Part.VITAL, -1], # torso
+		[y.pos + Vector3.UP * 1.58 - low, y.pos + Vector3.UP * 1.66 - low, 0.12, Part.VITAL, -1], # head
 	]
 	for k in 2:
+		if y.yielded:
+			break # a kneeling man is all one target
 		if y.arms[k]:
 			var arm := arm_of(y, k)
 			parts.append([arm[0], arm[1], 0.06, Part.ARM, k])
 	for k in 2:
-		if y.legs[k]:
+		if y.legs[k] and not y.yielded:
 			var leg := leg_of(y, k)
 			parts.append([leg[0], leg[1], 0.13, Part.LEG, k])
 	var best: Hit = null
@@ -286,6 +294,10 @@ func _substep(ins: Array, h: float) -> void:
 		if not f.alive:
 			continue
 		_retarget(f, i.target)
+		f.yielded = f.yielded or i.give_up
+		f.drawn = not (i.sheathed or f.yielded)
+		if f.yielded:
+			continue
 		f.body_vel = (f.facing * i.move.y + f.right * i.move.x).limit_length(1.0) * (WALK * (LAME if f.lame else 1.0))
 		f.pos += f.body_vel * h
 	for i in n:
@@ -319,7 +331,7 @@ func _substep(ins: Array, h: float) -> void:
 		for j in range(i + 1, n):
 			var x := fighters[i]
 			var y := fighters[j]
-			if x.team == y.team or not x.alive or not y.alive:
+			if x.team == y.team or not x.alive or not y.alive or not x.drawn or not y.drawn:
 				continue
 			var pair := i * 16 + j
 			var near: bool = _sides.has(pair)
@@ -372,7 +384,7 @@ func _substep(ins: Array, h: float) -> void:
 	var landed: Array[Hit] = []
 	for x in fighters:
 		for y in fighters:
-			if x.alive and y.alive and x.team != y.team:
+			if x.alive and y.alive and x.drawn and x.team != y.team:
 				var hit := _strike(x, y)
 				if hit:
 					landed.append(hit)
@@ -393,5 +405,6 @@ func _wound(hit: Hit) -> bool:
 	elif hit.part == Part.LEG:
 		y.legs[hit.limb] = false
 		hit.fatal = not (y.legs[0] or y.legs[1])
+	hit.fatal = hit.fatal or y.yielded
 	y.alive = not hit.fatal
 	return true

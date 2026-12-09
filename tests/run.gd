@@ -20,6 +20,9 @@ func _init() -> void:
 		"a_cut_to_the_arm_takes_the_arm_and_the_second_takes_the_man",
 		"a_cut_to_the_legs_lames_him_and_the_second_fells_him",
 		"one_hand_gives_way_sooner_in_a_bind",
+		"a_sheathed_sword_neither_guards_nor_cuts",
+		"a_man_who_yields_kneels_unarmed_and_any_cut_kills_him",
+		"the_encounter_remembers_whether_you_listened_and_what_you_did",
 		"a_level_cut_parts_a_man_along_the_blades_plane",
 		"a_downward_cut_splits_him_left_from_right",
 		"the_pieces_can_be_cut_again_and_a_miss_cuts_nothing",
@@ -321,6 +324,94 @@ func _one_hand_gives_way_sooner_in_a_bind() -> void:
 	var one := _give(true)
 	_check(two > 0.0 and one > 0.0, "both binds hold")
 	_check(one > two * 1.3, "one hand is pushed further off its guard (%.2f vs %.2f)" % [one, two])
+
+
+func _a_sheathed_sword_neither_guards_nor_cuts() -> void:
+	var w := Sim.new(1.5)
+	var away := _still(0, 0.1)
+	away.sheathed = true
+	w.step([away, _still(0, 0.1)])
+	_check(not w.a.drawn, "his sword is in its scabbard")
+	var hits := _swing_through(w, w.b.pos + Vector3(0, 1.62, 0), Vector3.RIGHT) # this helper holds the sword out
+	_check(hits.size() == 1, "drawn, the same swing kills")
+	w = Sim.new(1.5)
+	w.a.drawn = false
+	w.a.dir = (w.b.pos + Vector3(0, 1.3, 0) - w.a.hilt).normalized()
+	w.a.vel = Vector3.RIGHT * 8.0
+	w.step([away, _still(0, 0.1)])
+	_check(w.hits.is_empty() and w.b.alive, "sheathed, it cuts nothing")
+	w = Sim.new(1.45) # the cut that a raised blade stops, against a man who has not drawn
+	var got := _run(w, 1.2, func(_t): var i := _still(-0.15, 0.9); i.sheathed = true; return i, _side_cut,
+		func(): got_bind = got_bind or w.contact != null)
+	_check(not got_bind, "sheathed, it stops nothing")
+	_check(not w.a.alive or not w.a.arms[0] or not w.a.arms[1] or got.size() > 0, "the cut reaches him")
+
+
+var got_bind := false
+
+
+func _a_man_who_yields_kneels_unarmed_and_any_cut_kills_him() -> void:
+	var w := Sim.new(1.5)
+	var ai := DuelAI.new()
+	ai.yields = true
+	_check(not ai.think(w, w.b, w.a, Sim.TICK).give_up, "a whole man fights on")
+	w.b.arms[1] = false
+	var intent := ai.think(w, w.b, w.a, Sim.TICK)
+	_check(intent.give_up, "with an arm gone, he gives up")
+	var stubborn := DuelAI.new()
+	_check(not stubborn.think(w, w.b, w.a, Sim.TICK).give_up, "a ronin of the duel mode never does")
+	var from := w.b.pos
+	intent.move = Vector2(1, 1)
+	for i in 60:
+		w.step([_still(0, 1), intent])
+	_check(w.b.yielded and not w.b.drawn and w.b.alive, "he has yielded, and his sword is out of his hands")
+	_check(w.b.pos.distance_to(from) < 0.01, "he stays where he knelt")
+	_reach_out(w.b)
+	var hits := _swing_through(w, w.b.pos + Vector3(0, 1.3 - Sim.KNEEL, 0), Vector3.RIGHT)
+	_check(hits.size() == 1 and hits[0].fatal and not w.b.alive, "a cut to a kneeling man kills him")
+
+
+func _the_encounter_remembers_whether_you_listened_and_what_you_did() -> void:
+	var w := Sim.new(9.0)
+	var story := Encounter.new()
+	story.step(w, false, false)
+	_check(story.phase == Encounter.Phase.WALK and story.sheathed and not story.hostile, "it starts on the road, swords away")
+	w.a.pos = w.b.pos + Vector3(0, 0, 3.0)
+	story.step(w, false, false)
+	_check(story.phase == Encounter.Phase.TALK and story.speech()[1] == Encounter.LINES[0][1], "close up, he speaks")
+	for i in Encounter.LINES.size() - 1:
+		_check(not story.hostile, "he waits while you listen")
+		story.step(w, true, false)
+	_check(story.phase == Encounter.Phase.DUEL and story.heard and story.hostile and not story.sheathed, "heard out, he calls you to draw")
+	w.b.yielded = true
+	story.step(w, false, false)
+	_check(story.phase == Encounter.Phase.YIELDED, "he yields and the duel stops")
+	story.step(w, false, true)
+	_check(story.outcome == Encounter.Outcome.SPARED and story.sheathed, "sheathing over him spares him")
+	_check(story.ending()[2] == "He knows your face now, and you know his.", "and the ending knows you listened")
+
+	story = Encounter.new()
+	story.step(w, false, false)
+	story.step(w, false, true)
+	_check(story.phase == Encounter.Phase.DUEL and not story.heard, "drawing first cuts him off")
+	story.step(w, false, false)
+	w.b.alive = false
+	story.step(w, false, false)
+	_check(story.outcome == Encounter.Outcome.EXECUTED, "killing a man who has yielded is remembered as that")
+	_check(story.ending()[2] == "You never learned why he came.", "and the ending knows you did not listen")
+
+	w = Sim.new(2.0)
+	story = Encounter.new()
+	story.step(w, false, true)
+	w.b.alive = false
+	story.step(w, false, false)
+	_check(story.outcome == Encounter.Outcome.KILLED, "a man killed on his feet is not an execution")
+	w = Sim.new(2.0)
+	story = Encounter.new()
+	story.step(w, false, true)
+	w.a.alive = false
+	story.step(w, false, false)
+	_check(story.outcome == Encounter.Outcome.DIED, "and you can lose")
 
 
 ## A man in his guard, cut down by a blade pointing away from the cutter and

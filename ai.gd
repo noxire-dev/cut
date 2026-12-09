@@ -18,6 +18,7 @@ const ATTACKS: Array[Array] = [
 
 var rng: RandomNumberGenerator
 var state := GUARD
+var yields := false ## give up once an arm or a leg is gone
 var t := 0.0
 var wait: float
 var attack: Array = ATTACKS[0]
@@ -50,6 +51,9 @@ func think(w: Sim, me: Sim.Fighter, foe: Sim.Fighter, dt: float, engaged := true
 	t += dt
 
 	var out := Sim.Intent.new()
+	if yields and (me.lame or not (me.arms[0] and me.arms[1])):
+		out.give_up = true
+		return out
 	var grip := Vector2.ZERO # where the hands should go this tick
 	match state:
 		GUARD:

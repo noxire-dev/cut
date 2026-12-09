@@ -19,6 +19,7 @@ var _trail_mat := StandardMaterial3D.new()
 var _mids: Array[Vector3] = []
 var _tips: Array[Vector3] = []
 var _stride := 0.0
+var dropped := false ## his sword is out of his hands and on the ground: Gore has it
 var _lost: Array[int] = [0, 0] # per arm: 0 whole, 1 cut below the elbow, 2 gone at the shoulder
 var _legs: Array[Array] = [] # per leg: [hip pivot, knee pivot, thigh, shin, foot]
 var _lost_legs: Array[int] = [0, 0] # per leg: 0 whole, 1 cut below the knee, 2 gone at the hip
@@ -109,6 +110,7 @@ func clear() -> void:
 	wet(0.0)
 	_lost = [0, 0]
 	_lost_legs = [0, 0]
+	dropped = false
 	for arm in _arms:
 		for part: MeshInstance3D in arm:
 			part.visible = true
@@ -183,6 +185,12 @@ func sword_pieces() -> Array:
 	return _sword.get_children()
 
 
+## His sword has left his hands and Gore has it: stop drawing it here.
+func drop_sword() -> void:
+	dropped = true
+	_sword.visible = false
+
+
 ## The blood that has landed on him.
 func stains() -> Array:
 	return _body.get_children().filter(func(node: Node) -> bool: return node is Decal)
@@ -194,25 +202,32 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 	var pace := f.body_vel.length()
 	_stride += pace * delta * 5.0
 	var lean := f.ext * 0.12 + f.body_vel.dot(f.facing) * 0.03 # into a lunge, and into a step
+	var sunk := Vector3.UP * (Sim.KNEEL if f.yielded else 0.0)
+	_sword.visible = f.drawn and not dropped # sheathed, it is the scabbard at his hip
 	var limp := 3.0 if f.lame else 1.0 # a cut leg drags: he sinks on every step and rolls over it
-	_body.position = f.pos + Vector3.UP * (absf(sin(_stride)) * 0.025 * limp * minf(pace * limp, 1.0) - (0.05 if f.lame else 0.0))
+	_body.position = f.pos - sunk + Vector3.UP * (absf(sin(_stride)) * 0.025 * limp * minf(pace * limp, 1.0) - (0.05 if f.lame else 0.0))
 	_body.rotation = Vector3(lean, atan2(f.facing.x, f.facing.z), sin(_stride) * 0.07 * minf(pace * limp, 1.0) if f.lame else 0.0)
 	for i in 2: # a guard stance, left foot forward, and a stride that swings from the hip
 		var swing := sin(_stride + PI * i) * 0.4 * minf(pace, 1.0) if not f.lame else 0.0
 		(_legs[i][0] as Node3D).rotation.x = swing + (-0.12 if i == 0 else 0.12)
 		(_legs[i][1] as Node3D).rotation.x = maxf(swing, 0.0) * 0.8 + 0.06
+		if f.yielded: # on his knees: thighs forward, shins folded back under him
+			(_legs[i][0] as Node3D).rotation.x = -1.35
+			(_legs[i][1] as Node3D).rotation.x = 2.3
 	_sword.position = f.hilt
 	_sword.basis = _up_to(f.dir)
 
 	for i in 2:
 		var side := 1.0 if i else -1.0
-		var shoulder := f.pos + Vector3.UP * 1.38 + f.right * (side * 0.21) + f.facing * (sin(lean) * 1.38)
+		var shoulder := f.pos - sunk + Vector3.UP * 1.38 + f.right * (side * 0.21) + f.facing * (sin(lean) * 1.38)
 		if _lost[i] == 2:
 			continue
 		if _lost[i] == 1: # a stump, hanging
 			_span(_arms[i][0], shoulder, shoulder + (Vector3.DOWN + f.right * (side * 0.35) + f.facing * 0.3).normalized() * 0.22)
 			continue
 		var hand := f.hilt - f.dir * (0.04 if i else 0.2)
+		if not f.drawn: # empty hands hang at his sides
+			hand = shoulder + Vector3.DOWN * 0.55 + f.right * (side * 0.06) + f.facing * 0.08
 		# Two bones: the elbow sits off the shoulder-hand line, down and out to the side.
 		var reach := hand - shoulder
 		var span := minf(reach.length(), UPPER + FORE - 0.01)
@@ -233,7 +248,7 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 		_mids.pop_back()
 		_tips.pop_back()
 	var tip_speed := (f.hilt_vel + f.vel * Sim.BLADE).length()
-	var opacity := clampf((tip_speed - Sim.CUT_SPEED) / 6.0, 0.0, 0.55)
+	var opacity := clampf((tip_speed - Sim.CUT_SPEED) / 6.0, 0.0, 0.55) if _sword.visible else 0.0
 	_trail.clear_surfaces()
 	if opacity > 0.0 and _mids.size() > 1:
 		_trail_mat.albedo_color = Color(1, 1, 1, opacity)

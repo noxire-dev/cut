@@ -5,6 +5,10 @@ your sword. There is no parry button: a guard is your blade in the way of his, a
 meet you win by leverage and pressure, the way a real bind is won. A cut to the body or the head ends it. A cut to an arm or a leg
 maims, and he fights on with what is left. Bodies come apart along the line your blade took.
 
+The clearing (key 3) is the first scene of the game this is growing into: an old samurai who did
+terrible things, and whether he can be anything else. You walk in with your sword sheathed, a man
+speaks, and it ends with him on his knees and a choice.
+
 It looks like a black-and-white samurai film shot on a PlayStation. Blood is the only colour.
 Every model, texture and sound is generated in code, so there are no asset files.
 
@@ -26,6 +30,7 @@ godot --path .
 | W A S D | step |
 | Q | face the other man |
 | 1 / 2 | one or two ronin |
+| 3 | the clearing: a man is waiting. E hears him out, F draws or sheathes |
 | V | first person, or back over the shoulder |
 | R, H, Esc, F11 | new round, hints, pause, fullscreen |
 

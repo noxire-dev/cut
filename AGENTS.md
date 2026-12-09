@@ -7,12 +7,19 @@ contact). The wheel raises and lowers the hands (Shift+mouse moves them any way)
 brings the grip to the contact, or sets up a thrust under his guard. A cut to the body or the head kills. A cut to an arm takes that hand off the sword (one hand holds a weaker blade) and a cut to a leg takes the leg, so he hobbles on the other; the second wound of either kind fells him. From the front a man's hands and blade cover his arms and legs, so limbs are mostly lost when he extends or is caught from the side. The fight is one against one or one against two (keys 1 and 2), with Q
 moving the lock, and so the camera, to the other man. V switches the camera between over the shoulder and first person.
 
-It exists to answer whether that feels good. It is not the game yet.
+Key 3 plays the clearing, the first piece of the game around the duel: you walk in with your sword
+sheathed, a man speaks (E hears him out, F draws), you fight, and when he has lost a limb he drops
+his sword and kneels. F sheathes and spares him; a cut kills him. The ending says which you did and
+whether you listened first.
+
+It exists to answer whether that feels good. It is not the game yet. Where it is headed: an old
+samurai's road to redemption, in small hand-made places walked with the sword sheathed.
 
 ## Layout
 
 - `sim.gd`: the fight. No rendering, no input, fixed 120 Hz ticks. `fighters[0]` is the player. Fighters act only through `Sim.Intent`.
-- `ai.gd`: the opponent, producing an `Intent` like the player does.
+- `ai.gd`: the opponent, producing an `Intent` like the player does. With `yields` set he gives up once a limb is gone.
+- `encounter.gd`: the clearing as a story: walk, talk, duel, yielded, end. Pure logic over the sim's state; it holds the lines and the endings and decides nothing about who gets cut.
 - `main.gd` + `main.tscn`: camera, input, HUD, round flow. Decides nothing about who gets cut.
 - `fighter_view.gd`: one low-poly swordsman, built in code from the sim's measurements, arms bent to reach the sword.
 - `gore.gd`: what a cut leaves. A felled man becomes a ragdoll: one rigid body per bone (`FighterView.bones()`), joined where `FighterView.joints()` says. A cut divides every body it passes through along the plane the blade moved in (`Sim.Hit.dir` x `Sim.Hit.vel`), caps both faces with flesh, and each joint stays with the half its anchor is on, so what is cut off falls away. Pieces stay cuttable (`sweep`), up to `MAX_CHUNKS`. This is the one place Godot physics (Jolt) is used. Set a new body's velocity, never an impulse: its mass has not reached the physics server yet.
@@ -37,6 +44,7 @@ godot --path .                       # play
 godot --path . -- --demo             # AI against AI
 godot --path . -- --demo --foes=2    # the same, one against two
 godot --path . -- --first            # start in first person (V switches)
+godot --path . -- --story            # start in the clearing (key 3)
 godot --path . -- --shots=.shots     # save a PNG of every state, then quit
 ```
 
@@ -51,5 +59,5 @@ godot --headless --path . --script tests/run.gd     # exit code 1 on failure
 
 - The test run prints `0 failed`.
 - A rule change in `sim.gd` or a change to how `gore.gd` cuts has a test in `tests/run.gd`.
-- Anything visible was looked at: run `--shots` and open title, hands, fight, first, bound, over, arm, wounds, spray, slices, blood, fallen, two, paused.
-- The controls on the title card (`HELP` in `main.gd`) still match `_unhandled_input` and `_player`, and the bottom-bar hints (`_hint_text`) still say true things.
+- Anything visible was looked at: run `--shots` and open title, hands, fight, first, bound, over, arm, wounds, spray, slices, blood, road, talk, yield, spared, fallen, two, paused.
+- The controls on the title card (`HELP` in `main.gd`) still match `_unhandled_input` and `_player`, and the bottom-bar hints (`_hint_text`, and `Encounter.prompt` in the clearing) still say true things.

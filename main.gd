@@ -10,7 +10,7 @@ LEFT BUTTON   extend the arms, so a cut or thrust reaches
 RIGHT BUTTON   brace: win the push, too slow to cut
 WHEEL   raise or lower your hands, the tip stays          SHIFT + MOUSE   move them any way
 W A S D   step          Q   face the other man          SPACE  or  MIDDLE   hands back to centre
-1  /  2   one or two ronin          R   new round          ESC   pause
+1  /  2   one or two ronin          3   the clearing: a man is waiting          R   new round          ESC   pause
 -  /  =   mouse speed          V   first person          H   hints          F11   fullscreen
 
 A blade in the way stops a blade. Meet his near your hands and you move him.
@@ -57,6 +57,10 @@ var _toast_left := 0.0
 var _over := 0.0 ## real seconds since the round ended, 0 while fighting
 var _score := Vector2i.ZERO ## x you, y them
 var _shake := 0.0
+var _story: Encounter ## the clearing, when it is being played; null in a plain duel
+var _talk := false ## E was pressed since the last tick
+var _draw := false ## F was pressed since the last tick
+var _speech := Label.new() ## what is being said, under the picture's middle
 var _first := false ## the camera is behind the player's eyes, not over his shoulder
 var _riding := false ## the first-person camera is fixed to the player's fallen head
 var _ride := Transform3D() ## the camera in that head's space, as it was when he was felled
@@ -107,6 +111,17 @@ func _ready() -> void:
 
 	_plant_trunks()
 	_reticle.draw.connect(_draw_reticle)
+	_speech.label_settings = _line.label_settings
+	_speech.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_speech.anchor_top = 0.68
+	_speech.anchor_bottom = 0.76
+	_speech.anchor_right = 1.0
+	_speech.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	$HUD.add_child(_speech)
+	$HUD.move_child(_speech, _card.get_index())
+	if args.has("--story"):
+		_story = Encounter.new()
+		_foes = 1
 	_edges.draw.connect(_draw_edges)
 	_reset()
 	_first = args.has("--first")
@@ -206,7 +221,17 @@ func _unhandled_input(event: InputEvent) -> void:
 				_hands = Vector2.ZERO
 			KEY_Q:
 				_face_next()
+			KEY_3:
+				_foes = 1
+				_story = Encounter.new()
+				_reset()
+				_say("THE CLEARING")
+			KEY_E:
+				_talk = true
+			KEY_F:
+				_draw = true
 			KEY_1, KEY_2:
+				_story = null
 				_foes = 1 if event.physical_keycode == KEY_1 else 2
 				_reset()
 				_say("ONE RONIN" if _foes == 1 else "TWO RONIN")
@@ -254,11 +279,17 @@ func _player() -> Sim.Intent:
 
 
 func _reset() -> void:
-	_world = Sim.new(5.0, _foes)
+	_world = Sim.new(9.0 if _story else 5.0, _foes)
+	_card.visible = false
 	_stand = DuelAI.new()
 	_ais.clear()
 	for k in _foes:
 		_ais.append(DuelAI.new(null, 1.0 if k == 0 else -1.0))
+	if _story:
+		_story = Encounter.new()
+		_ais[0].yields = true
+	_talk = false
+	_draw = false
 	_aim = Vector2(0.0, 0.1)
 	_hands = Vector2.ZERO
 	_over = 0.0
@@ -290,9 +321,26 @@ func _physics_process(delta: float) -> void:
 	var mine := _pose if _pose else (_stand.think(_world, me, _world.fighters[me.target], Sim.TICK) if _demo else _player())
 	var intents: Array = [mine]
 	var alone := _standing() == 1
+	if _story: # the story decides whether the swords are out; the fight itself is the same fight
+		_story.step(_world, _talk, _draw)
+		_talk = false
+		_draw = false
+		mine.sheathed = _story.sheathed
 	for k in _foes:
-		intents.append(_ais[k].think(_world, _world.fighters[k + 1], me, Sim.TICK, alone or me.target == k + 1))
+		if _story and not _story.hostile:
+			var waiting := Sim.Intent.new()
+			waiting.sheathed = true
+			intents.append(waiting)
+		else:
+			intents.append(_ais[k].think(_world, _world.fighters[k + 1], me, Sim.TICK, alone or me.target == k + 1))
+	var was_drawn := me.drawn
 	_world.step(intents)
+	if me.drawn and not was_drawn:
+		_sfx.ring(0.12) # steel leaving the scabbard
+	for k in _world.fighters.size():
+		if _world.fighters[k].yielded and not _views[k].dropped:
+			_gore.disarm(_views[k])
+			_sfx.thud()
 	for f in _world.fighters:
 		if f.alive:
 			_gore.sweep(f) # the fallen can still be cut
@@ -318,6 +366,8 @@ func _physics_process(delta: float) -> void:
 	_sfx.thud()
 	_shake = 0.12
 	_freeze = 0.07
+	if _story:
+		return # the encounter closes the scene itself
 	if _over > 0.0 or (me.alive and _standing() > 0):
 		return # one of two is down and the fight goes on
 	_over = 0.0001
@@ -364,6 +414,8 @@ func _show_card(kanji: String, line: String, help := "", banner := false) -> voi
 
 ## One line under the picture that says what the moment is asking for.
 func _hint_text() -> String:
+	if _story and _running() and _toast_left <= 0.0 and _story.prompt() != "":
+		return _story.prompt()
 	if _demo:
 		return "DEMO  ·  AI AGAINST AI"
 	if not _running():
@@ -407,14 +459,20 @@ func _process(delta: float) -> void:
 			_show_card("斬", "CUT", HELP)
 		elif not running:
 			_show_card("間", "PAUSED", "click to return")
+		elif _story and _story.phase == Encounter.Phase.END:
+			var closing := _story.ending()
+			_show_card(closing[0], closing[1], closing[2], true)
 		else:
 			_card.visible = false
-	_reticle.visible = running
+	_reticle.visible = running and me.drawn
+	var said: Array[String] = _story.speech() if _story and running else (["", ""] as Array[String])
+	_speech.text = said[1] if said[0] != "YOU" else "—  " + said[1]
+	_speech.modulate = Color(1, 1, 1, 0.7) if said[0] == "YOU" else Color.WHITE
 	_reticle.queue_redraw()
 	_edges.visible = running
 	_edges.queue_redraw()
 	_toast_left -= real
-	_score_label.text = "YOU    %d  —  %d    RONIN" % [_score.x, _score.y] + ("  ×2" if _foes == 2 else "")
+	_score_label.text = "THE CLEARING" if _story else "YOU    %d  —  %d    RONIN" % [_score.x, _score.y] + ("  ×2" if _foes == 2 else "")
 	_hint.text = _hint_text()
 	_flash.color.a = move_toward(_flash.color.a, 0.0, real / 1.5)
 
@@ -428,7 +486,7 @@ func _process(delta: float) -> void:
 	_mark.position = foe.pos + Vector3.UP * 1.95
 	_dust.position = me.pos + Vector3(-6, 1.5, 0)
 	_sfx.bind(bind.force if bind and running else 0.0, _slide, delta)
-	_sfx.swing((me.hilt_vel + me.vel * Sim.BLADE).length() if running and me.alive else 0.0, delta)
+	_sfx.swing((me.hilt_vel + me.vel * Sim.BLADE).length() if running and me.alive and me.drawn else 0.0, delta)
 
 	var ease := 1.0 - exp(-delta * 8.0)
 	_views[0].show_head(not _first) # his own head would fill the frame
@@ -568,6 +626,24 @@ func _take_shots(dir: String) -> void:
 				_gore.slice(chunk, Plane(Vector3(0.2, 1, 0).normalized(), foe.pos + Vector3.UP * height), Vector3(5, 0, 0))
 	await _shot(dir, "slices", 45)
 	await _shot(dir, "blood", 220)
+	_story = Encounter.new() # the clearing: the road, his words, his surrender, and mercy
+	_reset()
+	_pose = Sim.Intent.new()
+	_pose.move = Vector2(0, 1)
+	await _shot(dir, "road", 60)
+	while _story.phase == Encounter.Phase.WALK:
+		await get_tree().process_frame
+	_pose.move = Vector2.ZERO
+	_talk = true
+	await _shot(dir, "talk", 40)
+	_draw = true
+	_world.b.arms[1] = false
+	_views[1].lose_arm(1, false)
+	await _shot(dir, "yield", 70)
+	_draw = true
+	await _shot(dir, "spared", 40)
+	_story = null
+	_pose = null
 	_reset() # the player beheaded by hand, seen from his own falling head
 	_first = true
 	for i in 30:
