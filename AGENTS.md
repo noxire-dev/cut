@@ -59,5 +59,5 @@ godot --headless --path . --script tests/run.gd     # exit code 1 on failure
 
 - The test run prints `0 failed`.
 - A rule change in `sim.gd` or a change to how `gore.gd` cuts has a test in `tests/run.gd`.
-- Anything visible was looked at: run `--shots` and open title, hands, fight, first, look, bound, over, arm, wounds, spray, slices, blood, road, talk, yield, spared, fallen, two, paused.
+- Anything visible was looked at: run `--shots` and open title, hands, lunge, lunge_first, fight, first, look, bound, over, arm, wounds, spray, slices, blood, road, talk, yield, spared, fallen, two, paused.
 - The controls on the title card (`HELP` in `main.gd`) still match `_unhandled_input` and `_player`, and the bottom-bar hints (`_hint_text`, and `Encounter.prompt` in the clearing) still say true things.

@@ -64,6 +64,7 @@ var _draw := false ## F was pressed since the last tick
 var _speech := Label.new() ## what is being said, under the picture's middle
 var _gaze := Vector2.ZERO ## where he is looking, off the man he faces: radians right and up
 var _gaze_to := Vector2.ZERO ## where Ctrl + mouse has turned it; zero once Ctrl is let go
+var _lunge := 0.0 ## the player's step in, as his eyes follow it: a moment behind his feet
 var _first := false ## the camera is behind the player's eyes, not over his shoulder
 var _riding := false ## the first-person camera is fixed to the player's fallen head
 var _ride := Transform3D() ## the camera in that head's space, as it was when he was felled
@@ -509,11 +510,16 @@ func _process(delta: float) -> void:
 		eyes.origin.y = maxf(eyes.origin.y, 0.08)
 		_cam.global_transform = eyes
 	elif _first: # from his eyes, looking at the chest of the man he faces
-		_cam.position = _cam.position.lerp(me.pos + Vector3.UP * 1.6 + me.facing * 0.1, 1.0 - exp(-delta * 30.0))
+		# His head goes in with a lunge, but later and softer than his feet, and sinks with his knees.
+		_lunge = lerpf(_lunge, me.lunged, 1.0 - exp(-delta * 9.0))
+		var eye := me.pos - me.facing * (me.lunged - _lunge * 0.8) + Vector3.UP * (1.6 - _lunge * 0.2) + me.facing * 0.1
+		_cam.position = _cam.position.lerp(eye, 1.0 - exp(-delta * 30.0))
 		_look = _look.lerp(foe.pos + Vector3.UP * 1.25, ease)
 	else:
-		_cam.position = _cam.position.lerp(me.pos - me.facing * 2.2 + me.right * 1.25 + Vector3.UP * 1.95, ease)
-		var between := me.pos.lerp(foe.pos, 0.6)
+		# Over the shoulder the camera stays where he stood: the lunge is his to make, in frame.
+		var stood := me.pos - me.facing * me.lunged
+		_cam.position = _cam.position.lerp(stood - me.facing * 2.2 + me.right * 1.25 + Vector3.UP * 1.95, ease)
+		var between := stood.lerp(foe.pos, 0.6)
 		_look = _look.lerp(Vector3(between.x, 1.25, between.z), ease)
 	_shake *= exp(-delta * 9.0)
 	if fallen == null:
@@ -583,6 +589,11 @@ func _take_shots(dir: String) -> void:
 	_pose = Sim.Intent.new(Vector2(0, 0.45)) # a tilted blade, levelled by raising the hands
 	_pose.hands = Vector2(0, 1)
 	await _shot(dir, "hands", 50)
+	_pose = Sim.Intent.new(Vector2(0.3, 0.2), true) # the step in: back foot planted, front knee bent
+	await _shot(dir, "lunge", 40)
+	_first = true
+	await _shot(dir, "lunge_first", 30)
+	_first = false
 	_pose = null
 	while _world.a.pos.distance_to(_world.b.pos) > 2.2:
 		await get_tree().process_frame

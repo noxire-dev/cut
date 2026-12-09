@@ -19,6 +19,7 @@ var _trail_mat := StandardMaterial3D.new()
 var _mids: Array[Vector3] = []
 var _tips: Array[Vector3] = []
 var _stride := 0.0
+var _feet := Vector3.INF ## where he stood last frame, the step in left out: walking is measured from this
 var dropped := false ## his sword is out of his hands and on the ground: Gore has it
 var _lost: Array[int] = [0, 0] # per arm: 0 whole, 1 cut below the elbow, 2 gone at the shoulder
 var _legs: Array[Array] = [] # per leg: [hip pivot, knee pivot, thigh, shin, foot]
@@ -199,18 +200,24 @@ func stains() -> Array:
 func show_fighter(f: Sim.Fighter, delta: float) -> void:
 	if not f.alive:
 		return # Gore has him now
-	var pace := f.body_vel.length()
+	# A lunge is one long step, not a burst of walking: the back foot stays where it was, the
+	# front knee bends under him and he sinks between them. Walking is what is left over.
+	var feet := f.pos - f.facing * f.lunged
+	var walked := (feet - _feet) / maxf(delta, 0.001) if _feet.is_finite() and feet.distance_to(_feet) < 0.5 else Vector3.ZERO
+	_feet = feet
+	var pace := walked.length()
+	var lunge := smoothstep(0.0, 1.0, f.lunged / Sim.LUNGE)
 	_stride += pace * delta * 5.0
-	var lean := f.ext * 0.12 + f.body_vel.dot(f.facing) * 0.03 # into a lunge, and into a step
-	var sunk := Vector3.UP * (Sim.KNEEL if f.yielded else 0.0)
+	var lean := f.ext * 0.12 + walked.dot(f.facing) * 0.03 # into a lunge, and into a step
+	var sunk := Vector3.UP * ((Sim.KNEEL if f.yielded else 0.0) + lunge * 0.12)
 	_sword.visible = f.drawn and not dropped # sheathed, it is the scabbard at his hip
 	var limp := 3.0 if f.lame else 1.0 # a cut leg drags: he sinks on every step and rolls over it
 	_body.position = f.pos - sunk + Vector3.UP * (absf(sin(_stride)) * 0.025 * limp * minf(pace * limp, 1.0) - (0.05 if f.lame else 0.0))
 	_body.rotation = Vector3(lean, atan2(f.facing.x, f.facing.z), sin(_stride) * 0.07 * minf(pace * limp, 1.0) if f.lame else 0.0)
 	for i in 2: # a guard stance, left foot forward, and a stride that swings from the hip
 		var swing := sin(_stride + PI * i) * 0.4 * minf(pace, 1.0) if not f.lame else 0.0
-		(_legs[i][0] as Node3D).rotation.x = swing + (-0.12 if i == 0 else 0.12)
-		(_legs[i][1] as Node3D).rotation.x = maxf(swing, 0.0) * 0.8 + 0.06
+		(_legs[i][0] as Node3D).rotation.x = swing + (-0.12 - lunge * 0.55 if i == 0 else 0.12 + lunge * 0.5)
+		(_legs[i][1] as Node3D).rotation.x = maxf(swing, 0.0) * 0.8 + 0.06 + (lunge * 0.75 if i == 0 else 0.0)
 		if f.yielded: # on his knees: thighs forward, shins folded back under him
 			(_legs[i][0] as Node3D).rotation.x = -1.35
 			(_legs[i][1] as Node3D).rotation.x = 2.3

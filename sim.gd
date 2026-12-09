@@ -68,6 +68,7 @@ class Fighter:
 	var tip := Vector3.ZERO
 	var ext := 0.0
 	var hands := Vector2.ZERO ## metres off the neutral grip: x right, y up
+	var lunged := 0.0 ## metres of where he stands that are the step in, not his walking
 	var sweep := 0.0 ## metres the sword has travelled sideways with an extended cut
 	var draw := 0.0 ## metres the grip pulls back along the blade so the tip stays on its spot
 	var alive := true
@@ -345,6 +346,7 @@ func _substep(ins: Array, h: float) -> void:
 		var step := f.facing * (out * LUNGE * (LAME if f.lame else 1.0))
 		f.pos += step
 		f.body_vel += step / h
+		f.lunged += out * LUNGE * (LAME if f.lame else 1.0)
 		var grip := 1.0 if f.arms[0] and f.arms[1] else ONE_HAND
 		var spring := 40.0 if not f.alive else SPRING * grip * (BRACE if i.brace else 1.0)
 		var reach := i.hands.clamp(-Vector2.ONE, Vector2.ONE) * HANDS if f.alive else Vector2.ZERO
