@@ -20,7 +20,8 @@ func _init() -> void:
 		"a_level_cut_parts_a_man_along_the_blades_plane",
 		"a_downward_cut_splits_him_left_from_right",
 		"the_pieces_can_be_cut_again_and_a_miss_cuts_nothing",
-		"a_thrust_leaves_him_in_one_piece",
+		"a_thrust_leaves_him_whole_and_jointed",
+		"what_is_cut_off_comes_away",
 	]:
 		var before := _failures
 		call("_" + test)
@@ -208,8 +209,8 @@ func _one_against_two_runs_to_a_finish() -> void:
 	_check(t < 120.0, "the fight is decided inside two minutes (%.0f s)" % t)
 
 
-## A man standing at the origin, cut down by a blade pointing away from the
-## cutter and moving as `swing` says. Returns the gore and the cut's plane.
+## A man in his guard, cut down by a blade pointing away from the cutter and
+## moving as `swing` says. Returns the gore, the cut's plane, and where he stood.
 func _cut_down(swing: Vector3) -> Array:
 	var blood := Blood.new()
 	var gore := Gore.new(blood)
@@ -217,31 +218,37 @@ func _cut_down(swing: Vector3) -> Array:
 	gore.add_child(blood) # so freeing the gore frees everything the test made
 	var view := FighterView.new({kimono = Color.WHITE, hakama = Color.GRAY, skin = Color.WHITE, hair = Color.BLACK, head = "knot"})
 	gore.add_child(view)
+	var w := Sim.new()
+	w.step([_still(0, 0.1), _still(0, 0.1)])
+	view.show_fighter(w.b, Sim.TICK)
 	var hit := Sim.Hit.new()
-	hit.point = Vector3(0, 1.2, 0)
+	hit.point = w.b.pos + Vector3(0, 1.2, 0)
 	hit.dir = Vector3.FORWARD
 	hit.vel = swing
 	gore.kill(view, hit)
-	return [gore, Plane(hit.dir.cross(swing).normalized(), hit.point)]
+	return [gore, Plane(hit.dir.cross(swing).normalized(), hit.point), w.b.pos]
 
 
 func _bodies(gore: Gore) -> Array:
 	return gore.chunks.filter(func(chunk: Gore.Chunk) -> bool: return chunk.cuttable)
 
 
-## True if no piece has flesh on both sides of the plane, and every piece shows a cut face.
+func _wounded(gore: Gore) -> Array:
+	return _bodies(gore).filter(func(chunk: Gore.Chunk) -> bool:
+		return chunk.parts.any(func(part: Gore.Part) -> bool: return not part.meat.v.is_empty()))
+
+
+## True if no piece has flesh on both sides of the plane.
 func _parted(gore: Gore, plane: Plane) -> bool:
 	for chunk: Gore.Chunk in _bodies(gore):
 		var front := 0
 		var back := 0
-		var wound := false
 		for part: Gore.Part in chunk.parts:
-			wound = wound or part.cap
-			for v in part.v:
+			for v in part.skin.v + part.meat.v:
 				var d := plane.distance_to(chunk.global_transform * v)
 				front += int(d > 0.002)
 				back += int(d < -0.002)
-		if (front and back) or not wound:
+		if front and back:
 			return false
 	return true
 
@@ -249,21 +256,21 @@ func _parted(gore: Gore, plane: Plane) -> bool:
 func _a_level_cut_parts_a_man_along_the_blades_plane() -> void:
 	var made := _cut_down(Vector3(6, 0, 0))
 	var gore: Gore = made[0]
-	_check(_bodies(gore).size() >= 2, "he is in at least two pieces (%d)" % _bodies(gore).size())
 	_check(absf((made[1] as Plane).normal.y) > 0.99, "a level swing cuts level")
-	_check(_parted(gore, made[1]), "every piece lies on one side of the cut and shows a wound")
-	var heights: Array = _bodies(gore).map(func(c: Gore.Chunk) -> float: return (c.global_transform * c.bounds.get_center()).y)
-	_check(heights.max() > 1.2 and heights.min() < 1.2, "there is a piece above the cut and one below")
+	_check(_parted(gore, made[1]), "no piece lies on both sides of the cut")
+	var heights: Array = _wounded(gore).map(func(c: Gore.Chunk) -> float: return (c.global_transform * c.bounds.get_center()).y)
+	_check(heights.size() >= 2 and heights.max() > 1.2 and heights.min() < 1.2, "an open wound above the cut and one below (%d wounds)" % heights.size())
 	gore.free()
 
 
 func _a_downward_cut_splits_him_left_from_right() -> void:
 	var made := _cut_down(Vector3(0, -6, 0))
 	var gore: Gore = made[0]
+	var x: float = (made[2] as Vector3).x
 	_check(absf((made[1] as Plane).normal.x) > 0.99, "a downward swing cuts upright")
-	_check(_parted(gore, made[1]), "every piece lies on one side of the cut and shows a wound")
-	var sides: Array = _bodies(gore).map(func(c: Gore.Chunk) -> float: return (c.global_transform * c.bounds.get_center()).x)
-	_check(sides.max() > 0.0 and sides.min() < 0.0, "there is a piece on his left and one on his right")
+	_check(_parted(gore, made[1]), "no piece lies on both sides of the cut")
+	var sides: Array = _wounded(gore).map(func(c: Gore.Chunk) -> float: return (c.global_transform * c.bounds.get_center()).x - x)
+	_check(sides.size() >= 2 and sides.max() > 0.0 and sides.min() < 0.0, "an open wound on his left and one on his right (%d wounds)" % sides.size())
 	gore.free()
 
 
@@ -277,14 +284,36 @@ func _the_pieces_can_be_cut_again_and_a_miss_cuts_nothing() -> void:
 		for chunk: Gore.Chunk in _bodies(gore):
 			gore.slice(chunk, Plane(Vector3.UP, Vector3(0, height, 0)), Vector3.RIGHT)
 	_check(_bodies(gore).size() >= before + 3, "three more cuts leave at least three more pieces (%d to %d)" % [before, _bodies(gore).size()])
-	for i in 40:
+	for i in 60:
 		for chunk: Gore.Chunk in _bodies(gore):
-			gore.slice(chunk, Plane(Vector3.UP, Vector3(0, 0.02 + i * 0.04, 0)), Vector3.RIGHT)
+			gore.slice(chunk, Plane(Vector3.UP, Vector3(0, 0.02 + i * 0.03, 0)), Vector3.RIGHT)
 	_check(gore.chunks.size() <= Gore.MAX_CHUNKS, "the field never holds more than %d pieces (%d)" % [Gore.MAX_CHUNKS, gore.chunks.size()])
 	gore.free()
 
 
-func _a_thrust_leaves_him_in_one_piece() -> void:
+func _a_thrust_leaves_him_whole_and_jointed() -> void:
 	var gore: Gore = _cut_down(Vector3(0, 0, -4))[0] # the blade moving along its own length
-	_check(_bodies(gore).size() == 1, "a man run through stays whole (%d)" % _bodies(gore).size())
+	_check(_wounded(gore).is_empty(), "a man run through is not cut apart")
+	_check(_bodies(gore).size() == 8 and gore.links.size() == 7, "he falls as 8 bones on 7 joints (%d on %d)" % [_bodies(gore).size(), gore.links.size()])
+	gore.free()
+
+
+func _what_is_cut_off_comes_away() -> void:
+	var gore: Gore = _cut_down(Vector3(0, 0, -4))[0]
+	var arm: Gore.Chunk = _bodies(gore).filter(func(c: Gore.Chunk) -> bool: return c.bone == "fore0")[0]
+	_check(gore.joined(arm) == 1, "a forearm hangs from its elbow")
+	# The forearm runs along its own Y: cut it across the middle.
+	var across := Plane(arm.global_basis * arm.bounds.get_longest_axis(), arm.global_transform * arm.bounds.get_center())
+	var halves := gore.slice(arm, across, Vector3.DOWN * 6.0)
+	_check(halves.size() == 2, "the forearm is in two")
+	var held: Array = halves.map(func(c: Gore.Chunk) -> int: return gore.joined(c))
+	_check(held.max() == 1 and held.min() == 0, "one half still hangs from the elbow, the other is free")
+	_check(gore.links.size() == 7, "no joint was lost or made (%d)" % gore.links.size())
+
+	var head: Gore.Chunk = _bodies(gore).filter(func(c: Gore.Chunk) -> bool: return c.bone == "head")[0]
+	var at_neck := head.global_transform * head.bounds.get_center()
+	at_neck.y = head.global_transform.origin.y + head.bounds.position.y + 0.04
+	halves = gore.slice(head, Plane(Vector3.UP, at_neck), Vector3.RIGHT * 6.0)
+	held = halves.map(func(c: Gore.Chunk) -> int: return gore.joined(c))
+	_check(halves.size() == 2 and held.max() == 1 and held.min() == 0, "a head cut off above the neck joint is free of the body")
 	gore.free()

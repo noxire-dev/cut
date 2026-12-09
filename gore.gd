@@ -1,44 +1,63 @@
 class_name Gore
 extends Node3D
-## What a blade leaves behind. A felled man becomes a physics body made of his
-## own meshes, cut along the plane the blade travelled in: the plane holds the
-## blade's direction and its velocity, so a level swing takes the top off and a
-## downward one splits him lengthwise. Every piece can be cut again.
+## What a blade leaves behind. A felled man becomes a ragdoll: his own meshes
+## turned into rigid bodies, one per bone, joined where the bones meet. A cut
+## divides every body it passes through along the plane the blade travelled in
+## (the plane holds the blade's direction and its velocity), and a joint stays
+## with the half its anchor is on, so whatever is cut off comes away and falls.
+## Every piece can be cut again.
 
-const MAX_CHUNKS := 48
+const MAX_CHUNKS := 96
+const DENSITY := 500.0 ## kg per cubic metre of a part's box: a man comes out near 60 kg
 const FLESH: Shader = preload("res://psx_flesh.gdshader")
 
 
-## A convex run of triangles with one material, in its chunk's space.
-class Part:
+class Tris:
 	var v := PackedVector3Array()
 	var n := PackedVector3Array()
 	var uv := PackedVector2Array()
+
+	func add(tris: Tris) -> void:
+		v.append_array(tris.v)
+		n.append_array(tris.n)
+		uv.append_array(tris.uv)
+
+
+## A convex solid in its chunk's space: its outside, and the cut faces it has been given.
+class Part:
+	var skin := Tris.new()
+	var meat := Tris.new()
 	var material: Material
-	var cap := false ## a cut face: flat, so it is never capped itself
 	var box := AABB()
 
 	func measure() -> void:
-		box = AABB(v[0], Vector3.ZERO)
-		for p in v:
+		var all := skin.v + meat.v
+		box = AABB(all[0], Vector3.ZERO)
+		for p in all:
 			box = box.expand(p)
 
 
+## Parts that move as one.
 class Chunk extends RigidBody3D:
+	var bone := "" ## which bone of the man it came from
 	var parts: Array[Part] = []
 	var bounds := AABB()
 	var cool := 0.2 ## seconds before it can be cut again, so one swing is one cut
 	var cuttable := true
 
-	func _init() -> void:
-		# ponytail: pieces meet the ground, not each other. Halves are born touching, and
-		# hulls that overlap throw each other across the field. Stack them when piles matter.
-		collision_layer = 2
-		collision_mask = 1
-		angular_damp = 1.5
+
+## Two chunks joined at a point, given in the space of each.
+class Link:
+	var a: Chunk
+	var b: Chunk
+	var at_a: Vector3
+	var at_b: Vector3
+	var swing: float
+	var joint: Joint3D
 
 
 var chunks: Array[Chunk] = []
+var links: Array[Link] = []
 var _blood: Blood
 var _flesh: ShaderMaterial
 var _rng := RandomNumberGenerator.new()
@@ -50,36 +69,68 @@ func _init(blood: Blood) -> void:
 
 
 func clear() -> void:
-	for chunk in chunks:
-		chunk.queue_free()
-	chunks.clear()
+	for chunk in chunks.duplicate():
+		_remove(chunk)
 
 
 func _physics_process(delta: float) -> void:
-	for chunk in chunks:
+	for chunk: Chunk in chunks.duplicate():
 		chunk.cool -= delta
+		if not chunk.global_transform.is_finite() or chunk.global_position.y < -5.0:
+			_remove(chunk) # physics lost it; better gone than poisoning the frame
 
 
-## Turn a fighter who has just been hit into pieces. A swing cuts him in two
-## along its plane; a thrust leaves him whole, to fall over bleeding.
+## How many joints hold this chunk to others.
+func joined(chunk: Chunk) -> int:
+	return links.filter(func(link: Link) -> bool: return link.a == chunk or link.b == chunk).size()
+
+
+## Turn a fighter who has just been hit into a ragdoll. A swing cuts through
+## him along its plane; a thrust leaves him whole, to crumple bleeding.
 func kill(view: FighterView, hit: Sim.Hit) -> void:
 	var stains := view.stains()
-	var sword := _gather(view.sword_pieces())
+	var sword := _gather(view.sword_pieces(), "sword")
 	sword.cuttable = false
+	sword.collision_mask = 1 # it starts inside his hands, so it only meets the ground
 	# Velocities are set outright: a new body's mass has not reached the physics server yet,
 	# so an impulse sized for it would throw it across the field.
 	sword.linear_velocity = Vector3.UP * 1.5 + hit.vel.normalized()
 	sword.angular_velocity = _wild() * 4.0
 
-	var body := _gather(view.pieces())
-	var made: Array[Chunk] = [body]
 	var across := hit.dir.cross(hit.vel)
-	if across.length() > hit.vel.length() * 0.35: # the edge was moving sideways: a cut
-		made = slice(body, Plane(across.normalized(), hit.point), hit.vel)
-	if made.size() == 1: # run through, or the cut found nothing to part
-		_blood.spurt(body.to_local(hit.point), body.global_basis.inverse() * (Vector3.UP - hit.dir), body)
-		body.linear_velocity = hit.dir * 0.8
-		body.angular_velocity = Vector3.UP.cross(hit.dir) * 2.0 # over backwards, off the point
+	var cut := across.length() > hit.vel.length() * 0.35 # the edge was moving sideways
+	var knock := (hit.vel if cut else hit.dir) * Vector3(1, 0, 1)
+	knock = knock.normalized() if knock.length() > 0.01 else Vector3.ZERO
+
+	var bones := {}
+	var named: Dictionary = view.bones()
+	for bone: String in named:
+		var chunk := _gather(named[bone], bone)
+		chunk.linear_velocity = knock * 0.5
+		bones[bone] = chunk
+	# He would stand for ever on the hem of his hakama: take his feet from under him.
+	(bones.shins as Chunk).angular_velocity = Vector3.UP.cross(knock) * -2.5 + _wild() * 0.6
+	for joint: Array in view.joints():
+		var link := Link.new()
+		link.a = bones[joint[0]]
+		link.b = bones[joint[1]]
+		link.at_a = link.a.to_local(joint[2])
+		link.at_b = link.b.to_local(joint[2])
+		link.swing = joint[3]
+		links.append(link)
+		_bind(link)
+
+	var made: Array[Chunk] = []
+	var wounded := false
+	for bone: String in bones:
+		var pieces: Array[Chunk] = [bones[bone]]
+		if cut:
+			pieces = slice(bones[bone], Plane(across.normalized(), hit.point), hit.vel)
+		wounded = wounded or pieces.size() > 1
+		made.append_array(pieces)
+	if not wounded: # run through, or the cut found nothing to part
+		var struck := _nearest(made, hit.point)
+		_blood.spurt(struck.to_local(hit.point), struck.global_basis.inverse() * (Vector3.UP - hit.dir), struck)
 	_rehome(stains, made)
 
 
@@ -112,52 +163,43 @@ func sweep(f: Sim.Fighter) -> void:
 func slice(chunk: Chunk, plane: Plane, swing: Vector3) -> Array[Chunk]:
 	var local: Plane = chunk.global_transform.affine_inverse() * plane
 	var sides: Array[Array] = [[], []] # in front of the plane, behind it
+	var wounds: Array = [null, null] # where each side was opened, if it was
 	for part in chunk.parts:
 		var halves := _split(part, local)
 		for side in 2:
 			if halves[side]:
 				sides[side].append(halves[side])
-		if halves[0] and halves[1] and not part.cap:
-			for side in 2: # the front piece's wound faces back along the normal
-				var face := _cap(halves[2], -local.normal if side == 0 else local.normal)
-				if face:
-					sides[side].append(face)
-	if sides[0].is_empty() or sides[1].is_empty():
-		return [chunk]
-
-	# Pieces that no longer touch fall apart: a severed forearm is its own chunk.
-	var groups: Array[Array] = []
-	for side in 2:
-		for island in _islands(sides[side]):
-			groups.append(island)
-	if chunks.size() - 1 + groups.size() > MAX_CHUNKS:
+				if halves[0] and halves[1]:
+					wounds[side] = halves[2]
+	if sides[0].is_empty() or sides[1].is_empty() or chunks.size() >= MAX_CHUNKS:
 		return [chunk]
 
 	var made: Array[Chunk] = []
-	for island in groups:
+	for side in 2:
 		var piece := Chunk.new()
-		piece.parts.assign(island)
+		piece.bone = chunk.bone
+		piece.parts.assign(sides[side])
 		add_child(piece)
 		piece.global_transform = chunk.global_transform
 		_finish(piece)
-		var side := signf(plane.distance_to(piece.global_transform * piece.bounds.get_center()))
-		var along := swing.normalized() * clampf(8.0 / piece.mass, 0.2, 1.0) # the blade drags light pieces with it
-		piece.linear_velocity = chunk.linear_velocity + plane.normal * side * 1.1 + along * 1.8
-		piece.angular_velocity = chunk.angular_velocity + Vector3.UP.cross(along) * 2.0 + _wild() * 1.5
-		for part in island:
-			if part.cap: # every fresh wound bleeds, from the piece it is on
-				_blood.spurt(part.box.get_center(), part.n[0], piece, 170.0, 25)
-				break
+		var away := plane.normal * (1.0 if side == 0 else -1.0)
+		var drag := swing.normalized() * clampf(4.0 / piece.mass, 0.1, 1.0) # the blade takes light pieces with it
+		piece.linear_velocity = chunk.linear_velocity + away * 0.5 + drag * 1.5
+		piece.angular_velocity = chunk.angular_velocity + _wild() * clampf(2.0 / piece.mass, 0.2, 2.0)
+		if wounds[side] != null: # every fresh wound bleeds, from the piece it is on
+			_blood.spurt(wounds[side], -local.normal if side == 0 else local.normal, piece, 170.0, 25)
 		made.append(piece)
 
-	var stains: Array = []
-	for child in chunk.get_children():
-		if child is Decal:
-			stains.append(child)
-	_rehome(stains, made)
-	chunks.erase(chunk)
-	_blood.forget(chunk)
-	chunk.queue_free()
+	# A joint stays with the half its anchor is on.
+	for link in links:
+		if link.a == chunk:
+			link.a = made[0] if local.distance_to(link.at_a) >= 0.0 else made[1]
+			_bind(link)
+		elif link.b == chunk:
+			link.b = made[0] if local.distance_to(link.at_b) >= 0.0 else made[1]
+			_bind(link)
+	_rehome(chunk.get_children().filter(func(node: Node) -> bool: return node is Decal), made)
+	_remove(chunk)
 	return made
 
 
@@ -165,9 +207,43 @@ func _wild() -> Vector3:
 	return Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1))
 
 
+func _nearest(among: Array[Chunk], to: Vector3) -> Chunk:
+	var best := among[0]
+	for chunk in among:
+		if (chunk.global_transform * chunk.bounds.get_center()).distance_to(to) < (best.global_transform * best.bounds.get_center()).distance_to(to):
+			best = chunk
+	return best
+
+
+func _remove(chunk: Chunk) -> void:
+	for link: Link in links.duplicate():
+		if link.a == chunk or link.b == chunk:
+			if link.joint:
+				link.joint.queue_free()
+			links.erase(link)
+	chunks.erase(chunk)
+	_blood.forget(chunk)
+	chunk.queue_free()
+
+
+## (Re)make the joint for a link, where its anchor is now.
+func _bind(link: Link) -> void:
+	if link.joint:
+		link.joint.queue_free()
+	var joint := ConeTwistJoint3D.new()
+	joint.swing_span = link.swing
+	joint.twist_span = link.swing * 0.5
+	add_child(joint)
+	joint.global_position = link.a.global_transform * link.at_a
+	joint.node_a = joint.get_path_to(link.a)
+	joint.node_b = joint.get_path_to(link.b)
+	link.joint = joint
+
+
 ## Build one chunk out of live meshes, wherever they are right now.
-func _gather(nodes: Array) -> Chunk:
+func _gather(nodes: Array, bone: String) -> Chunk:
 	var chunk := Chunk.new()
+	chunk.bone = bone
 	add_child(chunk)
 	var middle := Vector3.ZERO
 	for node: MeshInstance3D in nodes:
@@ -184,101 +260,122 @@ func _gather(nodes: Array) -> Chunk:
 		var part := Part.new()
 		part.material = node.material_override
 		for i: int in arrays[Mesh.ARRAY_INDEX]:
-			part.v.append(to_chunk * verts[i])
-			part.n.append((turn * normals[i]).normalized())
-			part.uv.append(uvs[i])
+			part.skin.v.append(to_chunk * verts[i])
+			part.skin.n.append((turn * normals[i]).normalized())
+			part.skin.uv.append(uvs[i])
 		chunk.parts.append(part)
 	_finish(chunk)
 	return chunk
 
 
-## Give a chunk its mesh, its collision hull and its weight, and let blood land on it.
+## Give a chunk its mesh, a collision hull per part and its weight, and let blood land on it.
 func _finish(chunk: Chunk) -> void:
-	var by_material := {}
+	chunk.collision_layer = 2
+	chunk.collision_mask = 3 # the ground, and each other
+	chunk.angular_damp = 0.6
+	var skins := {} # material -> Tris
+	var meat := Tris.new()
+	var volume := 0.0
 	for part in chunk.parts:
 		part.measure()
-		by_material.get_or_add(part.material, []).append(part)
-	chunk.bounds = chunk.parts[0].box
+		chunk.bounds = part.box if part == chunk.parts[0] else chunk.bounds.merge(part.box)
+		(skins.get_or_add(part.material, Tris.new()) as Tris).add(part.skin)
+		meat.add(part.meat)
+		volume += part.box.get_volume()
+		if part.box.get_shortest_axis_size() < 0.008:
+			continue # too thin to make a hull of; it rides on the others
+		var seen := {}
+		for p in part.skin.v + part.meat.v:
+			seen[p.snapped(Vector3.ONE * 0.004)] = true
+		var hull := ConvexPolygonShape3D.new()
+		hull.points = PackedVector3Array(seen.keys().slice(0, 48))
+		var shape := CollisionShape3D.new()
+		shape.shape = hull
+		chunk.add_child(shape)
+	if chunk.get_child_count() == 0: # a sliver: something has to hit the ground
+		var shape := CollisionShape3D.new()
+		shape.shape = SphereShape3D.new()
+		(shape.shape as SphereShape3D).radius = 0.02
+		shape.position = chunk.bounds.get_center()
+		chunk.add_child(shape)
+	chunk.mass = maxf(0.15, volume * DENSITY)
+
 	var mesh := ArrayMesh.new()
-	var cloud := PackedVector3Array()
-	for material: Material in by_material:
+	if not meat.v.is_empty():
+		skins[_flesh] = meat
+	for material: Material in skins:
+		var tris: Tris = skins[material]
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
-		var v := PackedVector3Array()
-		var n := PackedVector3Array()
-		var uv := PackedVector2Array()
-		for part: Part in by_material[material]:
-			chunk.bounds = chunk.bounds.merge(part.box)
-			v.append_array(part.v)
-			n.append_array(part.n)
-			uv.append_array(part.uv)
-		arrays[Mesh.ARRAY_VERTEX] = v
-		arrays[Mesh.ARRAY_NORMAL] = n
-		arrays[Mesh.ARRAY_TEX_UV] = uv
+		arrays[Mesh.ARRAY_VERTEX] = tris.v
+		arrays[Mesh.ARRAY_NORMAL] = tris.n
+		arrays[Mesh.ARRAY_TEX_UV] = tris.uv
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		mesh.surface_set_material(mesh.get_surface_count() - 1, material)
-		cloud.append_array(v)
 	var view := MeshInstance3D.new()
 	view.mesh = mesh
 	chunk.add_child(view)
-
-	var points := PackedVector3Array()
-	for i in range(0, cloud.size(), maxi(1, cloud.size() / 90)):
-		points.append(cloud[i])
-	var hull := ConvexPolygonShape3D.new()
-	hull.points = points
-	var shape := CollisionShape3D.new()
-	shape.shape = hull
-	chunk.add_child(shape)
-	chunk.mass = maxf(0.4, chunk.bounds.get_volume() * 150.0)
 	chunks.append(chunk)
-	_blood.land_on(chunk, chunk.bounds.get_center(), chunk.bounds.get_center(), chunk.bounds.get_longest_axis_size() * 0.35)
+
+	# Blood sticks to a capsule laid along the chunk's longest side.
+	var axis := chunk.bounds.get_longest_axis()
+	var radius := maxf(0.07, (chunk.bounds.size - axis * chunk.bounds.size.dot(axis)).length() * 0.4)
+	var half := axis * maxf(chunk.bounds.get_longest_axis_size() / 2.0 - radius, 0.0)
+	_blood.land_on(chunk, chunk.bounds.get_center() - half, chunk.bounds.get_center() + half, radius)
 
 
-## Clip a part by a plane. Returns [front half, back half, the points where it was cut];
+## Divide a part by a plane. Returns [front half, back half, the middle of the cut];
 ## a half is null when the part lies wholly on the other side.
 func _split(part: Part, plane: Plane) -> Array:
 	var halves: Array[Part] = [Part.new(), Part.new()]
+	var ring := PackedVector3Array()
 	for half in halves:
 		half.material = part.material
-		half.cap = part.cap
-	var ring := PackedVector3Array()
-	for t in range(0, part.v.size(), 3):
-		var d: Array[float] = [plane.distance_to(part.v[t]), plane.distance_to(part.v[t + 1]), plane.distance_to(part.v[t + 2])]
+	_clip(part.skin, plane, halves[0].skin, halves[1].skin, ring)
+	_clip(part.meat, plane, halves[0].meat, halves[1].meat, ring)
+	var centre := Vector3.ZERO
+	for p in ring:
+		centre += p / ring.size()
+	for side in 2:
+		if halves[side].skin.v.is_empty() and halves[side].meat.v.is_empty():
+			halves[side] = null
+	if halves[0] and halves[1]:
+		_cap(ring, centre, -plane.normal, halves[0].meat) # the front half's wound faces back
+		_cap(ring, centre, plane.normal, halves[1].meat)
+	for half in halves:
+		if half:
+			half.measure()
+	return [halves[0], halves[1], centre]
+
+
+func _clip(tris: Tris, plane: Plane, front: Tris, back: Tris, ring: PackedVector3Array) -> void:
+	var out: Array[Tris] = [front, back]
+	for t in range(0, tris.v.size(), 3):
 		var poly: Array[Array] = [[], []] # per side, [position, normal, uv] in winding order
 		for i in 3:
 			var here := t + i
 			var next := t + (i + 1) % 3
-			var d_here := d[i]
-			var d_next := d[(i + 1) % 3]
-			poly[0 if d_here >= 0.0 else 1].append([part.v[here], part.n[here], part.uv[here]])
+			var d_here := plane.distance_to(tris.v[here])
+			var d_next := plane.distance_to(tris.v[next])
+			poly[0 if d_here >= 0.0 else 1].append([tris.v[here], tris.n[here], tris.uv[here]])
 			if (d_here >= 0.0) != (d_next >= 0.0):
 				var k := d_here / (d_here - d_next)
-				var cut := [part.v[here].lerp(part.v[next], k), part.n[here].lerp(part.n[next], k), part.uv[here].lerp(part.uv[next], k)]
+				var cut := [tris.v[here].lerp(tris.v[next], k), tris.n[here].lerp(tris.n[next], k), tris.uv[here].lerp(tris.uv[next], k)]
 				poly[0].append(cut)
 				poly[1].append(cut)
 				ring.append(cut[0])
 		for side in 2:
 			for i in range(1, poly[side].size() - 1): # a fan keeps the winding
 				for corner: Array in [poly[side][0], poly[side][i], poly[side][i + 1]]:
-					halves[side].v.append(corner[0])
-					halves[side].n.append(corner[1])
-					halves[side].uv.append(corner[2])
-	for side in 2:
-		if halves[side].v.is_empty():
-			halves[side] = null
-		else:
-			halves[side].measure()
-	return [halves[0], halves[1], ring]
+					out[side].v.append(corner[0])
+					out[side].n.append(corner[1])
+					out[side].uv.append(corner[2])
 
 
 ## The cut face of a convex part: its cut points, ordered round their middle.
-func _cap(ring: PackedVector3Array, normal: Vector3) -> Part:
+func _cap(ring: PackedVector3Array, centre: Vector3, normal: Vector3, onto: Tris) -> void:
 	if ring.size() < 3:
-		return null
-	var centre := Vector3.ZERO
-	for p in ring:
-		centre += p / ring.size()
+		return
 	var u := normal.cross(Vector3.UP if absf(normal.y) < 0.9 else Vector3.RIGHT).normalized()
 	var w := normal.cross(u)
 	var around: Array[Array] = []
@@ -288,52 +385,14 @@ func _cap(ring: PackedVector3Array, normal: Vector3) -> Part:
 		around.append([atan2(q.dot(w), q.dot(u)), p])
 		reach = maxf(reach, q.length())
 	around.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
-	var face := Part.new()
-	face.material = _flesh
-	face.cap = true
 	for i in around.size():
 		for p: Vector3 in [centre, around[i][1], around[(i + 1) % around.size()][1]]:
-			face.v.append(p)
-			face.n.append(normal)
-			face.uv.append(Vector2((p - centre).dot(u), (p - centre).dot(w)) / (reach * 2.0) + Vector2(0.5, 0.5))
-	face.measure()
-	return face
+			onto.v.append(p)
+			onto.n.append(normal)
+			onto.uv.append(Vector2((p - centre).dot(u), (p - centre).dot(w)) / (reach * 2.0) + Vector2(0.5, 0.5))
 
 
-## Group parts that touch. Anything too small to see is dropped.
-func _islands(parts: Array) -> Array[Array]:
-	var group: Array[int] = []
-	for i in parts.size():
-		group.append(i)
-	var changed := true
-	while changed: # few parts, so the plain version is enough
-		changed = false
-		for i in parts.size():
-			for j in range(i + 1, parts.size()):
-				if group[i] != group[j] and (parts[i] as Part).box.grow(0.015).intersects((parts[j] as Part).box):
-					var low := mini(group[i], group[j])
-					group[i] = low
-					group[j] = low
-					changed = true
-	var by_group := {}
-	for i in parts.size():
-		by_group.get_or_add(group[i], []).append(parts[i])
-	var islands: Array[Array] = []
-	for key: int in by_group:
-		var size := (by_group[key][0] as Part).box
-		for part: Part in by_group[key]:
-			size = size.merge(part.box)
-		if size.get_longest_axis_size() > 0.04:
-			islands.append(by_group[key])
-	return islands
-
-
-## Move blood stains onto whichever new chunk they are nearest.
+## Move blood stains onto whichever chunk they are nearest.
 func _rehome(stains: Array, onto: Array[Chunk]) -> void:
 	for stain: Decal in stains:
-		var best := onto[0]
-		for chunk in onto:
-			var here := chunk.global_transform * chunk.bounds.get_center()
-			if here.distance_to(stain.global_position) < (best.global_transform * best.bounds.get_center()).distance_to(stain.global_position):
-				best = chunk
-		stain.reparent(best)
+		stain.reparent(_nearest(onto, stain.global_position))

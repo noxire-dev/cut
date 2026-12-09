@@ -15,7 +15,7 @@ It exists to answer whether that feels good. It is not the game yet.
 - `ai.gd`: the opponent, producing an `Intent` like the player does.
 - `main.gd` + `main.tscn`: camera, input, HUD, round flow. Decides nothing about who gets cut.
 - `fighter_view.gd`: one low-poly swordsman, built in code from the sim's measurements, arms bent to reach the sword.
-- `gore.gd`: what a cut leaves. A felled man becomes rigid bodies made of his own meshes, sliced along the plane the blade moved in (`Sim.Hit.dir` x `Sim.Hit.vel`), each cut face capped with flesh. Pieces stay cuttable (`sweep`), up to `MAX_CHUNKS`. This is the one place Godot physics is used, and pieces only collide with the ground.
+- `gore.gd`: what a cut leaves. A felled man becomes a ragdoll: one rigid body per bone (`FighterView.bones()`), joined where `FighterView.joints()` says. A cut divides every body it passes through along the plane the blade moved in (`Sim.Hit.dir` x `Sim.Hit.vel`), caps both faces with flesh, and each joint stays with the half its anchor is on, so what is cut off falls away. Pieces stay cuttable (`sweep`), up to `MAX_CHUNKS`. This is the one place Godot physics (Jolt) is used. Set a new body's velocity, never an impulse: its mass has not reached the physics server yet.
 - `blood.gd`: spraying wounds (which can ride a moving piece), drops, the splats they leave on the ground, and the stains (Decals) they leave on any body registered with `land_on`.
 - `psx.gd` + `psx*.gdshader*`: the PlayStation look per surface (vertex snap, affine textures, vertex lighting) and every texture, generated at startup.
 - `post.gdshader`: 15-bit colour and dither on the low-res frame. `grain.gdshader`: film grain and vignette over everything.

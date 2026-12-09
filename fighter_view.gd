@@ -12,6 +12,7 @@ var body := Node3D.new() ## blood stains are parented here, so they move with hi
 var _body := body
 var _sword := Node3D.new()
 var _arms: Array[Array] = [] # per arm: [sleeve, forearm, hand]
+var _bones := {} # bone name -> the meshes that move with it, for when he is cut down
 var _steel: ShaderMaterial
 var _trail := ImmediateMesh.new()
 var _trail_mat := StandardMaterial3D.new()
@@ -30,26 +31,32 @@ func _init(look: Dictionary) -> void:
 	_steel = Psx.mat(Color.WHITE, null, Vector2.ONE, 0.6)
 	var steel := _steel
 
-	_piece(_body, _prism(0.17, 0.34, 0.95), pleats, Vector3(0, 0.475, 0), Vector3(1, 1, 0.8)) # hakama
-	_piece(_body, _prism(0.185, 0.185, 0.09), Psx.mat(look.hakama.lerp(look.kimono, 0.5)), Vector3(0, 0.97, 0), Vector3(1, 1, 0.78)) # obi
-	_piece(_body, _prism(0.215, 0.175, 0.46), cloth, Vector3(0, 1.23, 0), Vector3(1, 1, 0.68)) # kimono
-	_piece(_body, _prism(0.05, 0.05, 0.1), skin, Vector3(0, 1.5, 0))
+	# The hakama is in two lengths so that he can fold at the knee when he falls.
+	_bones.thighs = [_piece(_body, _prism(0.17, 0.255, 0.475), pleats, Vector3(0, 0.7125, 0), Vector3(1, 1, 0.8))]
+	_bones.shins = [_piece(_body, _prism(0.255, 0.34, 0.475), pleats, Vector3(0, 0.2375, 0), Vector3(1, 1, 0.8))]
+	_bones.torso = [
+		_piece(_body, _prism(0.185, 0.185, 0.09), Psx.mat(look.hakama.lerp(look.kimono, 0.5)), Vector3(0, 0.97, 0), Vector3(1, 1, 0.78)), # obi
+		_piece(_body, _prism(0.215, 0.175, 0.46), cloth, Vector3(0, 1.23, 0), Vector3(1, 1, 0.68)), # kimono
+	]
+	_bones.head = [_piece(_body, _prism(0.05, 0.05, 0.1), skin, Vector3(0, 1.5, 0))]
 	var head := SphereMesh.new()
 	head.radius = 0.105
 	head.height = 0.21
 	head.radial_segments = 6
 	head.rings = 3
-	_piece(_body, head, skin, Vector3(0, 1.6, 0))
-	_piece(_body, _box(Vector3(0.03, 0.03, 0.62)), lacquer, Vector3(0.2, 0.93, -0.1)).rotation = Vector3(0.45, -0.25, 0) # scabbard, left hip
+	_bones.head.append(_piece(_body, head, skin, Vector3(0, 1.6, 0)))
+	var scabbard := _piece(_body, _box(Vector3(0.03, 0.03, 0.62)), lacquer, Vector3(0.2, 0.93, -0.1)) # left hip
+	scabbard.rotation = Vector3(0.45, -0.25, 0)
+	_bones.torso.append(scabbard)
 	match look.head:
 		"kasa":
-			_piece(_body, _prism(0.01, 0.31, 0.15, 8), Psx.mat(Color(0.8, 0.8, 0.8), Psx.noise(16, 0.65, 1.0, 2, 0, true), Vector2(4, 1)), Vector3(0, 1.71, 0))
+			_bones.head.append(_piece(_body, _prism(0.01, 0.31, 0.15, 8), Psx.mat(Color(0.8, 0.8, 0.8), Psx.noise(16, 0.65, 1.0, 2, 0, true), Vector2(4, 1)), Vector3(0, 1.71, 0)))
 		"knot":
-			_piece(_body, _box(Vector3(0.2, 0.07, 0.2)), hair, Vector3(0, 1.68, -0.015))
-			_piece(_body, _box(Vector3(0.04, 0.05, 0.1)), hair, Vector3(0, 1.74, -0.04))
+			_bones.head.append(_piece(_body, _box(Vector3(0.2, 0.07, 0.2)), hair, Vector3(0, 1.68, -0.015)))
+			_bones.head.append(_piece(_body, _box(Vector3(0.04, 0.05, 0.1)), hair, Vector3(0, 1.74, -0.04)))
 		"band":
-			_piece(_body, _box(Vector3(0.2, 0.07, 0.2)), hair, Vector3(0, 1.68, -0.015))
-			_piece(_body, _prism(0.112, 0.112, 0.03), Psx.mat(Color(0.95, 0.95, 0.95)), Vector3(0, 1.635, 0))
+			_bones.head.append(_piece(_body, _box(Vector3(0.2, 0.07, 0.2)), hair, Vector3(0, 1.68, -0.015)))
+			_bones.head.append(_piece(_body, _prism(0.112, 0.112, 0.03), Psx.mat(Color(0.95, 0.95, 0.95)), Vector3(0, 1.635, 0)))
 	_piece(_sword, _box(Vector3(0.014, Sim.BLADE, 0.04)), steel, Vector3(0, Sim.BLADE / 2.0, 0))
 	_piece(_sword, _prism(0.05, 0.05, 0.012), lacquer, Vector3.ZERO)
 	_piece(_sword, _box(Vector3(0.028, 0.26, 0.036)), Psx.mat(Color(0.3, 0.3, 0.3), Psx.noise(8, 0.3, 1.0, 4), Vector2(1, 4)), Vector3(0, -0.13, 0))
@@ -60,6 +67,8 @@ func _init(look: Dictionary) -> void:
 			_piece(self, _box(Vector3(0.075, 1.0, 0.075)), cloth, Vector3.ZERO),
 			_piece(self, _box(Vector3(0.06, 0.07, 0.06)), skin, Vector3.ZERO),
 		])
+		_bones["upper%d" % i] = [_arms[i][0]]
+		_bones["fore%d" % i] = [_arms[i][1], _arms[i][2]]
 
 	_trail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_trail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -84,11 +93,23 @@ func wet(amount: float) -> void:
 	_steel.set_shader_parameter("albedo", Color.WHITE.lerp(Blood.RED, amount * 0.85))
 
 
-## Everything he is made of except the sword, as it stands this frame. Gore cuts these up.
-func pieces() -> Array:
-	var all: Array = _body.get_children().filter(func(node: Node) -> bool: return node is MeshInstance3D)
-	for arm in _arms:
-		all.append_array(arm)
+## Everything he is made of except the sword, by bone, as it stands this frame.
+## Each bone becomes one rigid body when Gore takes him.
+func bones() -> Dictionary:
+	return _bones
+
+
+## Where his bones meet: [bone, bone, the point in the world, how far it bends in radians].
+func joints() -> Array:
+	var all := [
+		["torso", "head", _body.to_global(Vector3(0, 1.47, 0)), 0.6],
+		["torso", "thighs", _body.to_global(Vector3(0, 0.95, 0)), 0.9],
+		["thighs", "shins", _body.to_global(Vector3(0, 0.475, 0)), 1.1],
+	]
+	for i in 2: # a sleeve runs from the shoulder at its -Y end to the elbow at its +Y end
+		var sleeve: MeshInstance3D = _arms[i][0]
+		all.append(["torso", "upper%d" % i, sleeve.to_global(Vector3(0, -0.5, 0)), 1.4])
+		all.append(["upper%d" % i, "fore%d" % i, sleeve.to_global(Vector3(0, 0.5, 0)), 1.3])
 	return all
 
 
@@ -110,7 +131,7 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 	_body.position = f.pos + Vector3.UP * (absf(sin(_stride)) * 0.025 * minf(pace, 1.0))
 	_body.rotation = Vector3(lean, atan2(f.facing.x, f.facing.z), 0.0)
 	_sword.position = f.hilt
-	_sword.basis = Basis(Quaternion(Vector3.UP, f.dir))
+	_sword.basis = _up_to(f.dir)
 
 	for i in 2:
 		var side := 1.0 if i else -1.0
@@ -150,7 +171,12 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 func _span(part: MeshInstance3D, from: Vector3, to: Vector3) -> void:
 	var d := to - from
 	part.position = (from + to) / 2.0
-	part.basis = Basis(Quaternion(Vector3.UP, d.normalized())) * Basis.from_scale(Vector3(1.0, d.length(), 1.0))
+	part.basis = _up_to(d.normalized()) * Basis.from_scale(Vector3(1.0, d.length(), 1.0))
+
+
+## A basis whose Y points along `dir`. Quaternion(UP, dir) is not a number when dir points straight down.
+func _up_to(dir: Vector3) -> Basis:
+	return Basis(Quaternion(Vector3.UP, dir)) if dir.y > -0.999 else Basis(Vector3.RIGHT, Vector3.DOWN, Vector3.FORWARD)
 
 
 func _piece(parent: Node3D, mesh: Mesh, material: Material, at: Vector3, size := Vector3.ONE) -> MeshInstance3D:

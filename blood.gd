@@ -136,7 +136,9 @@ func _mark(body: Node3D, at: Vector3, flight: Vector3) -> void:
 	stain.texture_albedo = _splat_tex
 	stain.modulate = RED.darkened(0.15)
 	body.add_child(stain)
-	stain.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, -flight.normalized())).rotated(flight.normalized(), _rng.randf() * TAU), at)
+	var way := flight.normalized() if flight.length() > 0.01 else Vector3.DOWN
+	var side := way.cross(Vector3.RIGHT if absf(way.x) < 0.9 else Vector3.UP).normalized()
+	stain.global_transform = Transform3D(Basis(side, -way, side.cross(-way)).rotated(way, _rng.randf() * TAU), at)
 	_stains.append(stain)
 	if _stains.size() > MAX_STAINS:
 		var oldest: Decal = _stains.pop_front()
