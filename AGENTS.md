@@ -26,7 +26,7 @@ samurai's road to redemption, in small hand-made places walked with the sword sh
 - `blood.gd`: spraying wounds (which can ride a moving piece), drops, the splats they leave on the ground, and the stains (Decals) they leave on any body registered with `land_on`.
 - `psx.gd` + `psx*.gdshader*`: the PlayStation look per surface (vertex snap, affine textures, vertex lighting) and every texture, generated at startup.
 - `post.gdshader`: 15-bit colour and dither on the low-res frame. `grain.gdshader`: film grain and vignette over everything.
-- `sfx.gd`: sounds, synthesised at startup.
+- `sfx.gd`: sounds, synthesised at startup. `main.gd` decides when: a hard bind clangs and knocks the camera back, a cut stops the picture (longer for a kill) and carries the camera the way the blade went, a dash scrapes and throws dirt.
 - `tests/run.gd`: the rules that can break (guard stops a cut, slow touch doesn't cut, leverage, wounds, how a body is cut apart).
 
 The look: a black-and-white film shot on a PlayStation, where blood is the only colour. The world

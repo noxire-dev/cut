@@ -44,6 +44,8 @@ var _blood := Blood.new()
 var _gore := Gore.new(_blood)
 var _then := Time.get_ticks_usec()
 var _dust: CPUParticles3D
+var _puffs: Array[CPUParticles3D] = [] ## per fighter: the dirt a dash kicks up
+var _dashing: Array[float] = [0.0, 0.0, 0.0] ## per fighter: last tick's Fighter.dash_left
 
 var _demo := false
 var _started := false
@@ -92,6 +94,13 @@ func _ready() -> void:
 		var view := FighterView.new(look)
 		_stage.add_child(view)
 		_views.append(view)
+		var puff := _burst(Color(0.75, 0.75, 0.75, 0.6), 18, 0.55, 2.2)
+		puff.spread = 40.0
+		puff.gravity = Vector3(0, -2.5, 0)
+		puff.scale_amount_min = 1.5
+		puff.scale_amount_max = 4.0
+		_stage.add_child(puff)
+		_puffs.append(puff)
 	$View/Port/Ground.material_override = Psx.mat(grey.call(0.5), Psx.noise(64, 0.7, 1.0, 1, 8), Vector2(70, 70), 0.0, Psx.GROUND)
 
 	_spark.mesh = _ball(0.03)
@@ -355,15 +364,28 @@ func _physics_process(delta: float) -> void:
 	for f in _world.fighters:
 		if f.alive:
 			_gore.sweep(f) # the fallen can still be cut
+	for k in _world.fighters.size(): # a dash is heard and seen where it starts: a scrape, and dirt thrown back
+		var f := _world.fighters[k]
+		if f.dash_left > _dashing[k]:
+			_sfx.step(0.6 if f == me else 0.35)
+			_puffs[k].position = f.pos + Vector3.UP * 0.05
+			_puffs[k].direction = Vector3.UP * 0.5 - f.dash_dir
+			_puffs[k].restart()
+			if f == me:
+				_cam.fov += 3.0 # the field rushes past, then settles
+		_dashing[k] = f.dash_left
 
 	var bind := _world.contact
 	if bind and not _was_bound:
-		_sfx.ring(clampf(bind.force / 2500.0, 0.05, 0.5))
+		var hard := clampf((bind.force - 1200.0) / 3000.0, 0.0, 1.0)
+		_sfx.ring(clampf(bind.force / 2500.0, 0.05, 0.5), hard)
 		_shake = maxf(_shake, clampf(bind.force / 40000.0, 0.0, 0.06))
 		if bind.force > 1200.0:
 			_sparks.position = bind.point
 			_sparks.restart()
-			_freeze = 0.03
+			_freeze = 0.03 + hard * 0.02
+			if bind.a == me or bind.b == me: # the blow comes up his arms: the camera is knocked back from it
+				_cam.position += (me.pos - bind.point).normalized() * (0.03 + hard * 0.07)
 	_slide = absf(bind.arm_a - _arm) / delta if bind and _was_bound else 0.0
 	_arm = bind.arm_a if bind else 0.0
 	_was_bound = bind != null
@@ -376,7 +398,14 @@ func _physics_process(delta: float) -> void:
 		_land(hit)
 	_sfx.thud()
 	_shake = 0.12
-	_freeze = 0.07
+	# The picture stops on the cut, longer for one that ends a man, and the camera is carried the way the blade went.
+	var deep: Sim.Hit = _world.hits[0]
+	for hit in _world.hits:
+		if hit.fatal:
+			deep = hit
+	_freeze = 0.11 if deep.fatal else 0.06
+	_cam.position += deep.vel.normalized() * (0.12 if deep.fatal else 0.06)
+	_cam.fov -= 3.0 if deep.fatal else 1.0
 	if _story:
 		return # the encounter closes the scene itself
 	if _over > 0.0 or (me.alive and _standing() > 0):

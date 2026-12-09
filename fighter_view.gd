@@ -211,15 +211,26 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 	# A dash throws him low and over toward where he is going, and stands him up as it ends.
 	var dash := sin(PI * clampf(f.dash_left / Sim.DASH_TIME, 0.0, 1.0))
 	lean += f.dash_dir.dot(f.facing) * 0.4 * dash
-	var sunk := Vector3.UP * ((Sim.KNEEL if f.yielded else 0.0) + lunge * 0.12 + dash * 0.1)
+	# On one leg he stands over it: hips sunk on a bent knee, the body tipped to that side and hunched.
+	var stood := -1 if not f.lame or f.yielded else (1 if _lost_legs[0] else 0) # the leg he has left
+	var roll := f.dash_dir.dot(f.right) * 0.22 * dash + (0.0 if stood < 0 else (0.13 if stood == 1 else -0.13))
+	if stood >= 0:
+		lean += 0.1
+	var sunk := Vector3.UP * ((Sim.KNEEL if f.yielded else 0.0) + lunge * 0.12 + dash * 0.1 + (0.06 if stood >= 0 else 0.0))
 	_sword.visible = f.drawn and not dropped # sheathed, it is the scabbard at his hip
 	var limp := 3.0 if f.lame else 1.0 # a cut leg drags: he sinks on every step and rolls over it
-	_body.position = f.pos - sunk + Vector3.UP * (absf(sin(_stride)) * 0.025 * limp * minf(pace * limp, 1.0) - (0.05 if f.lame else 0.0))
-	_body.rotation = Vector3(lean, atan2(f.facing.x, f.facing.z), (sin(_stride) * 0.07 * minf(pace * limp, 1.0) if f.lame else 0.0) + f.dash_dir.dot(f.right) * 0.22 * dash)
+	_body.position = f.pos - sunk + Vector3.UP * (absf(sin(_stride)) * 0.025 * limp * minf(pace * limp, 1.0))
+	_body.rotation = Vector3(lean, atan2(f.facing.x, f.facing.z), (sin(_stride) * 0.07 * minf(pace * limp, 1.0) if f.lame else 0.0) + roll)
 	for i in 2: # a guard stance, left foot forward, and a stride that swings from the hip
 		var swing := sin(_stride + PI * i) * 0.4 * minf(pace, 1.0) if not f.lame else 0.0
 		(_legs[i][0] as Node3D).rotation.x = swing + (-0.12 - lunge * 0.55 if i == 0 else 0.12 + lunge * 0.5)
 		(_legs[i][1] as Node3D).rotation.x = maxf(swing, 0.0) * 0.8 + 0.06 + (lunge * 0.75 if i == 0 else 0.0)
+		(_legs[i][0] as Node3D).rotation.z = 0.0
+		if i == stood: # the foot comes in under him and the knee takes his weight
+			(_legs[i][0] as Node3D).rotation = Vector3(-0.35, 0, -roll * 1.6)
+			(_legs[i][1] as Node3D).rotation.x = 0.7
+		elif stood >= 0: # what is left of the other is held up off the ground
+			(_legs[i][0] as Node3D).rotation.x = -0.6
 		if f.yielded: # on his knees: thighs forward, shins folded back under him
 			(_legs[i][0] as Node3D).rotation.x = -1.35
 			(_legs[i][1] as Node3D).rotation.x = 2.3
@@ -228,7 +239,7 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 
 	for i in 2:
 		var side := 1.0 if i else -1.0
-		var shoulder := f.pos - sunk + Vector3.UP * 1.38 + f.right * (side * 0.21) + f.facing * (sin(lean) * 1.38)
+		var shoulder := f.pos - sunk + Vector3.UP * 1.38 + f.right * (side * 0.21 + sin(roll) * 1.38) + f.facing * (sin(lean) * 1.38)
 		if _lost[i] == 2:
 			continue
 		if _lost[i] == 1: # a stump, hanging
