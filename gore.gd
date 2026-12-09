@@ -40,6 +40,7 @@ class Part:
 ## Parts that move as one.
 class Chunk extends RigidBody3D:
 	var bone := "" ## which bone of the man it came from
+	var of: FighterView ## the man it came from
 	var parts: Array[Part] = []
 	var bounds := AABB()
 	var cool := 0.2 ## seconds before it can be cut again, so one swing is one cut
@@ -80,6 +81,15 @@ func _physics_process(delta: float) -> void:
 			_remove(chunk) # physics lost it; better gone than poisoning the frame
 
 
+## The biggest piece left of a fallen man's head, or null: where his eyes are now.
+func head_of(view: FighterView) -> Chunk:
+	var best: Chunk = null
+	for chunk in chunks:
+		if chunk.of == view and chunk.bone == "head" and (best == null or chunk.bounds.get_volume() > best.bounds.get_volume()):
+			best = chunk
+	return best
+
+
 ## How many joints hold this chunk to others.
 func joined(chunk: Chunk) -> int:
 	return links.filter(func(link: Link) -> bool: return link.a == chunk or link.b == chunk).size()
@@ -106,6 +116,7 @@ func _take(view: FighterView, names: Array, push: Vector3) -> Dictionary:
 	var named: Dictionary = view.bones()
 	for bone: String in names:
 		var chunk := _gather(named[bone], bone)
+		chunk.of = view
 		chunk.linear_velocity = push
 		bones[bone] = chunk
 	for joint: Array in view.joints():
@@ -200,6 +211,7 @@ func slice(chunk: Chunk, plane: Plane, swing: Vector3) -> Array[Chunk]:
 	for side in 2:
 		var piece := Chunk.new()
 		piece.bone = chunk.bone
+		piece.of = chunk.of
 		piece.parts.assign(sides[side])
 		add_child(piece)
 		piece.global_transform = chunk.global_transform

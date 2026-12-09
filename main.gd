@@ -8,8 +8,8 @@ const IVORY := Color(0.91, 0.89, 0.85)
 const HELP := """MOUSE   the tip of your sword
 LEFT BUTTON   extend the arms, so a cut or thrust reaches
 RIGHT BUTTON   brace: win the push, too slow to cut
-SHIFT + MOUSE   move your hands, the tip stays          SPACE   hands back to centre
-W A S D   step          Q  or  WHEEL   face the other man
+WHEEL   raise or lower your hands, the tip stays          SHIFT + MOUSE   move them any way
+W A S D   step          Q   face the other man          SPACE  or  MIDDLE   hands back to centre
 1  /  2   one or two ronin          R   new round          ESC   pause
 -  /  =   mouse speed          V   first person          H   hints          F11   fullscreen
 
@@ -58,6 +58,8 @@ var _over := 0.0 ## real seconds since the round ended, 0 while fighting
 var _score := Vector2i.ZERO ## x you, y them
 var _shake := 0.0
 var _first := false ## the camera is behind the player's eyes, not over his shoulder
+var _riding := false ## the first-person camera is fixed to the player's fallen head
+var _ride := Transform3D() ## the camera in that head's space, as it was when he was felled
 var _freeze := 0.0 ## real seconds of hit-stop left
 var _was_bound := false
 var _arm := 0.0 ## last tick's lever arm, to hear the contact slide
@@ -185,7 +187,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			_started = true
 		elif event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-			_face_next()
+			# The wheel is the hands' height, so the mouse can keep moving the tip at the same time.
+			_hands.y = clampf(_hands.y + (0.25 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -0.25), -1.0, 1.0)
+		elif event.button_index == MOUSE_BUTTON_MIDDLE:
+			_hands = Vector2.ZERO
 	elif event is InputEventMouseMotion and held:
 		var moved: Vector2 = event.screen_relative
 		var step := Vector2(moved.x, -moved.y) / 360.0 * _speed
@@ -372,7 +377,7 @@ func _hint_text() -> String:
 	var gap := me.pos.distance_to(foe.pos)
 	var other := "          Q  faces the other man" if _standing() > 1 else ""
 	if _world.contact:
-		return "BOUND  ·  aim past his blade  ·  RIGHT braces  ·  SHIFT moves your hands to the contact"
+		return "BOUND  ·  aim past his blade  ·  RIGHT braces  ·  WHEEL brings your hands to the contact"
 	if _ais[me.target - 1].state == DuelAI.RECOVER and gap < 2.4:
 		return "HE IS OPEN"
 	if gap > 2.3:
@@ -427,7 +432,18 @@ func _process(delta: float) -> void:
 
 	var ease := 1.0 - exp(-delta * 8.0)
 	_views[0].show_head(not _first) # his own head would fill the frame
-	if _first: # from his eyes, looking at the chest of the man he faces
+	var fallen := _gore.head_of(_views[0]) if _first and not me.alive else null
+	if fallen: # his eyes go where his head goes
+		if not _riding:
+			_ride = fallen.global_transform.affine_inverse() * _cam.global_transform
+			_riding = true
+		for child in fallen.get_children():
+			if child is MeshInstance3D:
+				(child as MeshInstance3D).visible = false # or he would be looking at the inside of his own skull
+		var eyes := fallen.global_transform * _ride
+		eyes.origin.y = maxf(eyes.origin.y, 0.08)
+		_cam.global_transform = eyes
+	elif _first: # from his eyes, looking at the chest of the man he faces
 		_cam.position = _cam.position.lerp(me.pos + Vector3.UP * 1.6 + me.facing * 0.1, 1.0 - exp(-delta * 30.0))
 		_look = _look.lerp(foe.pos + Vector3.UP * 1.25, ease)
 	else:
@@ -435,7 +451,9 @@ func _process(delta: float) -> void:
 		var between := me.pos.lerp(foe.pos, 0.6)
 		_look = _look.lerp(Vector3(between.x, 1.25, between.z), ease)
 	_shake *= exp(-delta * 9.0)
-	_cam.look_at(_look + Vector3(randf() - 0.5, randf() - 0.5, 0.0) * _shake)
+	if fallen == null:
+		_riding = false
+		_cam.look_at(_look + Vector3(randf() - 0.5, randf() - 0.5, 0.0) * _shake)
 	# Wide from the eyes, so the hands and the blade stay in frame; wider over the shoulder while there are two to watch.
 	_cam.fov = lerpf(_cam.fov, 75.0 if _first else (50.0 if _standing() > 1 else 40.0), ease * 0.3)
 	_cam.near = 0.05
@@ -550,6 +568,21 @@ func _take_shots(dir: String) -> void:
 				_gore.slice(chunk, Plane(Vector3(0.2, 1, 0).normalized(), foe.pos + Vector3.UP * height), Vector3(5, 0, 0))
 	await _shot(dir, "slices", 45)
 	await _shot(dir, "blood", 220)
+	_reset() # the player beheaded by hand, seen from his own falling head
+	_first = true
+	for i in 30:
+		await get_tree().process_frame
+	var me := _world.a
+	me.alive = false
+	var end := Sim.Hit.new()
+	end.by = _world.b
+	end.on = me
+	end.point = me.pos + Vector3.UP * 1.5
+	end.dir = Vector3.FORWARD
+	end.vel = Vector3(6, 0, 0)
+	_land(end)
+	await _shot(dir, "fallen", 80)
+	_first = false
 	_pose = null
 	_reset()
 	_foes = 2

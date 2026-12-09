@@ -21,9 +21,10 @@ godot --path .
 | Mouse | the tip of your sword |
 | Left button | extend the arms, so a cut or thrust reaches |
 | Right button | brace: win the push, too slow to cut |
-| Shift + mouse | move your hands while the tip stays; Space recentres them |
+| Wheel | raise or lower your hands while the tip stays |
+| Shift + mouse | move your hands any way; Space or middle button recentres them |
 | W A S D | step |
-| Q or wheel | face the other man |
+| Q | face the other man |
 | 1 / 2 | one or two ronin |
 | V | first person, or back over the shoulder |
 | R, H, Esc, F11 | new round, hints, pause, fullscreen |
