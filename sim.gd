@@ -26,6 +26,7 @@ const CONTACT_MAX := 4000.0
 const LEVERAGE := 1.5
 const WALK := 1.8
 const REACH := 0.4 ## how far the arms extend
+const LUNGE := 0.5 ## metres he steps in as the arms go out, and back as they come home
 const HANDS := Vector2(0.3, 0.35) ## metres the hands travel sideways and up at hands = +-1
 const HAND_SPEED := 2.0 ## m/s
 const SWEEP := 0.28 ## metres the whole sword travels to the side its blade points, arms extended
@@ -337,7 +338,13 @@ func _substep(ins: Array, h: float) -> void:
 	for k in n:
 		var f := fighters[k]
 		var i: Intent = ins[k]
-		f.ext += clampf((1.0 if f.alive and i.extend else 0.0) - f.ext, -4.0 * h, 9.0 * h)
+		var out := clampf((1.0 if f.alive and i.extend else 0.0) - f.ext, -4.0 * h, 9.0 * h)
+		f.ext += out
+		# The arms going out carry him a step in, and he comes back with them: a cut is made
+		# with the feet, and it puts his body where the other man's blade can find it.
+		var step := f.facing * (out * LUNGE * (LAME if f.lame else 1.0))
+		f.pos += step
+		f.body_vel += step / h
 		var grip := 1.0 if f.arms[0] and f.arms[1] else ONE_HAND
 		var spring := 40.0 if not f.alive else SPRING * grip * (BRACE if i.brace else 1.0)
 		var reach := i.hands.clamp(-Vector2.ONE, Vector2.ONE) * HANDS if f.alive else Vector2.ZERO

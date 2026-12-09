@@ -23,7 +23,7 @@ godot --path .
 | | |
 |---|---|
 | Mouse | the tip of your sword |
-| Left button | extend the arms, so a cut or thrust reaches |
+| Left button | step in and extend the arms, so a cut or thrust reaches; you step back as you let go. The ring around the reticle firms when a cut would reach him |
 | Right button | brace: win the push, too slow to cut |
 | Wheel | raise or lower your hands while the tip stays |
 | Shift + mouse | move your hands any way; Space or middle button recentres them |

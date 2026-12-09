@@ -21,6 +21,7 @@ func _init() -> void:
 		"a_cut_to_the_legs_lames_him_and_the_second_fells_him",
 		"one_hand_gives_way_sooner_in_a_bind",
 		"a_level_sweep_of_the_mouse_is_a_level_cut_fast_enough_to_kill",
+		"extending_steps_him_in_and_letting_go_brings_him_back",
 		"a_sheathed_sword_neither_guards_nor_cuts",
 		"a_man_who_yields_kneels_unarmed_and_any_cut_kills_him",
 		"the_encounter_remembers_whether_you_listened_and_what_you_did",
@@ -345,7 +346,7 @@ func _a_level_sweep_of_the_mouse_is_a_level_cut_fast_enough_to_kill() -> void:
 	_check(seen.right - seen.left > Sim.SWEEP, "the hands travel across with the cut (%.2f m)" % (seen.right - seen.left))
 	_check(seen.middle > Sim.CUT_SPEED * 1.3, "so the middle of the blade cuts too (%.1f m/s)" % seen.middle)
 	_check(seen.fastest > Sim.CUT_SPEED * 1.3, "the cutting third of the blade is moving fast enough to cut (%.1f m/s)" % seen.fastest)
-	w = Sim.new(1.6)
+	w = Sim.new(1.9) # the step in covers the rest
 	var hits := []
 	t = 0.0
 	while t < 1.0 and hits.is_empty():
@@ -354,6 +355,19 @@ func _a_level_sweep_of_the_mouse_is_a_level_cut_fast_enough_to_kill() -> void:
 		hits = w.hits.filter(func(hit: Sim.Hit) -> bool: return hit.on == w.b)
 		t += Sim.TICK
 	_check(hits.size() == 1 and hits[0].fatal and hits[0].point.y > 1.4, "aimed high from a step away, it takes him at the neck (%s)" % ("y %.2f" % hits[0].point.y if hits else "no hit"))
+
+func _extending_steps_him_in_and_letting_go_brings_him_back() -> void:
+	var w := Sim.new(6.0)
+	var gap := w.a.pos.distance_to(w.b.pos)
+	_run(w, 0.5, func(_t: float) -> Sim.Intent: return _still(0, 0.1, true), func(_t: float) -> Sim.Intent: return _still(0, 0.1))
+	var lunged := gap - w.a.pos.distance_to(w.b.pos)
+	_check(absf(lunged - Sim.LUNGE) < 0.01, "arms out, he is a step closer (%.2f m)" % lunged)
+	_run(w, 0.5, func(_t: float) -> Sim.Intent: return _still(0, 0.1), func(_t: float) -> Sim.Intent: return _still(0, 0.1))
+	_check(absf(gap - w.a.pos.distance_to(w.b.pos)) < 0.01, "arms home, he is back where he stood")
+	w.a.legs[0] = false
+	_run(w, 0.5, func(_t: float) -> Sim.Intent: return _still(0, 0.1, true), func(_t: float) -> Sim.Intent: return _still(0, 0.1))
+	lunged = gap - w.a.pos.distance_to(w.b.pos)
+	_check(lunged < Sim.LUNGE * 0.5, "on one leg it is barely a step (%.2f m)" % lunged)
 
 func _a_sheathed_sword_neither_guards_nor_cuts() -> void:
 	var w := Sim.new(1.5)

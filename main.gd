@@ -6,7 +6,7 @@ extends Node
 
 const IVORY := Color(0.91, 0.89, 0.85)
 const HELP := """MOUSE   the tip of your sword
-LEFT BUTTON   extend the arms, so a cut or thrust reaches
+LEFT BUTTON   step in and extend the arms, so a cut or thrust reaches. The ring firms when it will
 RIGHT BUTTON   brace: win the push, too slow to cut
 WHEEL   raise or lower your hands, the tip stays          SHIFT + MOUSE   move them any way
 W A S D   step          Q   face the other man          SPACE  or  MIDDLE   hands back to centre
@@ -439,8 +439,8 @@ func _hint_text() -> String:
 		return "BOUND  ·  aim past his blade  ·  RIGHT braces  ·  WHEEL brings your hands to the contact"
 	if _ais[me.target - 1].state == DuelAI.RECOVER and gap < 2.4:
 		return "HE IS OPEN"
-	if gap > 2.3:
-		return "W  closes the distance" + other
+	if gap > 2.1:
+		return "W  closes the distance until the ring firms" + other
 	return "hold LEFT and swing through him" + other
 
 
@@ -532,7 +532,12 @@ func _process(delta: float) -> void:
 func _draw_reticle() -> void:
 	var centre := _reticle.size / 2.0
 	var radius := centre.x
-	_reticle.draw_arc(centre, radius, 0.0, TAU, 48, Color(IVORY, 0.35), 1.0, true)
+	# The ring is drawn firm while a cut made now would reach the man he faces: his blade's
+	# length from where the hands will be at the end of the step in.
+	var foe := _world.fighters[_world.a.target]
+	var hands := _world.a.pos + _world.a.facing * (0.45 + Sim.REACH + Sim.LUNGE * (Sim.LAME if _world.a.lame else 1.0))
+	var near := foe.alive and Vector2(hands.x - foe.pos.x, hands.z - foe.pos.z).length() < Sim.BLADE - Sim.GRIP + 0.05
+	_reticle.draw_arc(centre, radius, 0.0, TAU, 48, Color(IVORY, 0.9 if near else 0.3), 2.5 if near else 1.0, true)
 	if not _demo:
 		_reticle.draw_arc(centre + Vector2(_aim.x, -_aim.y) * radius, 5.0, 0.0, TAU, 16, IVORY, 1.0, true)
 	var f := _world.a
