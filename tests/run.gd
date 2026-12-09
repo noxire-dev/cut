@@ -328,7 +328,7 @@ func _one_hand_gives_way_sooner_in_a_bind() -> void:
 
 func _a_level_sweep_of_the_mouse_is_a_level_cut_fast_enough_to_kill() -> void:
 	var w := Sim.new(6.0) # far apart: nothing in the way
-	var seen := {low = INF, high = -INF, fastest = 0.0}
+	var seen := {low = INF, high = -INF, fastest = 0.0, middle = 0.0, left = INF, right = -INF}
 	var t := 0.0
 	while t < 1.0: # wound back to the left, then the mouse crosses to the right in an eighth of a second
 		var k := clampf((t - 0.5) / 0.12, 0.0, 1.0)
@@ -337,8 +337,13 @@ func _a_level_sweep_of_the_mouse_is_a_level_cut_fast_enough_to_kill() -> void:
 			seen.low = minf(seen.low, w.a.tip.y)
 			seen.high = maxf(seen.high, w.a.tip.y)
 			seen.fastest = maxf(seen.fastest, (w.a.hilt_vel + w.a.vel * (Sim.BLADE * 0.8)).length())
+			seen.middle = maxf(seen.middle, (w.a.hilt_vel + w.a.vel * (Sim.BLADE * 0.5)).length())
+			seen.left = minf(seen.left, w.a.sweep)
+			seen.right = maxf(seen.right, w.a.sweep)
 		t += Sim.TICK
 	_check(seen.high - seen.low < 0.15, "the tip stays level as it crosses (%.2f to %.2f m)" % [seen.low, seen.high])
+	_check(seen.right - seen.left > Sim.SWEEP, "the hands travel across with the cut (%.2f m)" % (seen.right - seen.left))
+	_check(seen.middle > Sim.CUT_SPEED * 1.3, "so the middle of the blade cuts too (%.1f m/s)" % seen.middle)
 	_check(seen.fastest > Sim.CUT_SPEED * 1.3, "the cutting third of the blade is moving fast enough to cut (%.1f m/s)" % seen.fastest)
 	w = Sim.new(1.6)
 	var hits := []

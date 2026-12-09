@@ -28,6 +28,7 @@ const WALK := 1.8
 const REACH := 0.4 ## how far the arms extend
 const HANDS := Vector2(0.3, 0.35) ## metres the hands travel sideways and up at hands = +-1
 const HAND_SPEED := 2.0 ## m/s
+const SWEEP := 0.28 ## metres the whole sword travels to the side its blade points, arms extended
 const TURN := 8.0 ## rad/s a fighter turns to face a new target
 const ONE_HAND := 0.55 ## how much of the blade's strength one hand keeps
 const LAME := 0.35 ## how much of his walk a man on one leg keeps
@@ -66,6 +67,7 @@ class Fighter:
 	var tip := Vector3.ZERO
 	var ext := 0.0
 	var hands := Vector2.ZERO ## metres off the neutral grip: x right, y up
+	var sweep := 0.0 ## metres the sword has travelled sideways with an extended cut
 	var draw := 0.0 ## metres the grip pulls back along the blade so the tip stays on its spot
 	var alive := true
 	var arms: Array[bool] = [true, true] ## the hands still on the sword: left, right
@@ -203,7 +205,7 @@ func _retarget(f: Fighter, wanted: int) -> void:
 
 func _hold(f: Fighter, h: float) -> void:
 	var prev := f.hilt
-	f.hilt = (f.pos + Vector3.UP * (1.2 + f.hands.y) + f.right * f.hands.x
+	f.hilt = (f.pos + Vector3.UP * (1.2 + f.hands.y) + f.right * (f.hands.x + f.sweep)
 		+ f.facing * (0.45 + REACH * f.ext) - f.dir * (GRIP + f.draw))
 	f.tip = f.hilt + f.dir * BLADE
 	if h > 0.0:
@@ -340,6 +342,11 @@ func _substep(ins: Array, h: float) -> void:
 		var spring := 40.0 if not f.alive else SPRING * grip * (BRACE if i.brace else 1.0)
 		var reach := i.hands.clamp(-Vector2.ONE, Vector2.ONE) * HANDS if f.alive else Vector2.ZERO
 		f.hands = f.hands.move_toward(reach, HAND_SPEED * h)
+		# Arms out, the whole sword goes across with the blade: a cut is drawn through him by
+		# the sword travelling as well as turning, so the middle of the blade cuts and not only
+		# the tip. It follows the blade, not the aim, so the hands arrive with the cut and not
+		# before it. Unlike `hands`, this carries the tip along with it.
+		f.sweep = f.dir.dot(f.right) * SWEEP * f.ext
 		var target := target_dir(f, i.aim) if f.alive else aim_dir(f, Vector2(0.5, -1.0))
 		var to_spot := aim_dir(f, i.aim) * (BLADE - GRIP) - f.right * f.hands.x - Vector3.UP * f.hands.y
 		f.draw = move_toward(f.draw, BLADE - GRIP - to_spot.length() if f.alive else 0.0, HAND_SPEED * h)

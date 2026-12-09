@@ -11,7 +11,8 @@ RIGHT BUTTON   brace: win the push, too slow to cut
 WHEEL   raise or lower your hands, the tip stays          SHIFT + MOUSE   move them any way
 W A S D   step          Q   face the other man          SPACE  or  MIDDLE   hands back to centre
 1  /  2   one or two ronin          3   the clearing: a man is waiting          R   new round          ESC   pause
--  /  =   mouse speed          V   first person          H   hints          F11   fullscreen
+CTRL + MOUSE   look around, the sword stays          V   first person
+-  /  =   mouse speed          H   hints          F11   fullscreen
 
 A blade in the way stops a blade. Meet his near your hands and you move him.
 An arm or a leg can be cut off and a man fights on. The body or the head ends it.
@@ -61,6 +62,8 @@ var _story: Encounter ## the clearing, when it is being played; null in a plain 
 var _talk := false ## E was pressed since the last tick
 var _draw := false ## F was pressed since the last tick
 var _speech := Label.new() ## what is being said, under the picture's middle
+var _gaze := Vector2.ZERO ## where he is looking, off the man he faces: radians right and up
+var _gaze_to := Vector2.ZERO ## where Ctrl + mouse has turned it; zero once Ctrl is let go
 var _first := false ## the camera is behind the player's eyes, not over his shoulder
 var _riding := false ## the first-person camera is fixed to the player's fallen head
 var _ride := Transform3D() ## the camera in that head's space, as it was when he was felled
@@ -209,10 +212,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and held:
 		var moved: Vector2 = event.screen_relative
 		var step := Vector2(moved.x, -moved.y) / 360.0 * _speed
-		if Input.is_physical_key_pressed(KEY_SHIFT):
+		if Input.is_physical_key_pressed(KEY_CTRL): # his eyes move and his sword stays
+			_gaze_to = (_gaze_to + step * 1.2).clamp(Vector2(-1.5, -1.2), Vector2(1.5, 0.8))
+		elif Input.is_physical_key_pressed(KEY_SHIFT):
 			_hands = (_hands + step).clamp(-Vector2.ONE, Vector2.ONE)
 		else:
 			_aim = (_aim + step).clamp(-Vector2.ONE, Vector2.ONE)
+	elif event is InputEventKey and event.physical_keycode == KEY_CTRL and not event.pressed:
+		_gaze_to = Vector2.ZERO # his eyes come back to the man in front of him
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_R:
@@ -512,6 +519,9 @@ func _process(delta: float) -> void:
 	if fallen == null:
 		_riding = false
 		_cam.look_at(_look + Vector3(randf() - 0.5, randf() - 0.5, 0.0) * _shake)
+		_gaze = _gaze.lerp(_gaze_to if running else Vector2.ZERO, 1.0 - exp(-delta * (14.0 if _gaze_to != Vector2.ZERO else 5.0)))
+		_cam.rotate_y(-_gaze.x)
+		_cam.rotate_object_local(Vector3.RIGHT, _gaze.y)
 	# Wide from the eyes, so the hands and the blade stay in frame; wider over the shoulder while there are two to watch.
 	_cam.fov = lerpf(_cam.fov, 75.0 if _first else (50.0 if _standing() > 1 else 40.0), ease * 0.3)
 	_cam.near = 0.05
@@ -574,6 +584,9 @@ func _take_shots(dir: String) -> void:
 	await _shot(dir, "fight", 20)
 	_first = true
 	await _shot(dir, "first", 40)
+	_gaze_to = Vector2(0.25, -0.9) # looking down at his own hands
+	await _shot(dir, "look", 40)
+	_gaze_to = Vector2.ZERO
 	_first = false
 	for i in 40: # let the camera swing back out
 		await get_tree().process_frame

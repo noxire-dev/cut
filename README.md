@@ -31,6 +31,7 @@ godot --path .
 | Q | face the other man |
 | 1 / 2 | one or two ronin |
 | 3 | the clearing: a man is waiting. E hears him out, F draws or sheathes |
+| Ctrl + mouse | look around while the sword stays put; let go and your eyes return to him |
 | V | first person, or back over the shoulder |
 | R, H, Esc, F11 | new round, hints, pause, fullscreen |
 
