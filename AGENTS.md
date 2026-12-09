@@ -18,7 +18,7 @@ samurai's road to redemption, in small hand-made places walked with the sword sh
 ## Layout
 
 - `sim.gd`: the fight. No rendering, no input, fixed 120 Hz ticks. `fighters[0]` is the player. Fighters act only through `Sim.Intent`.
-- `ai.gd`: the opponent, producing an `Intent` like the player does. With `yields` set he gives up once a limb is gone.
+- `ai.gd`: the opponent, producing an `Intent` like the player does. He guards toward a wind-up, and judges each cut of yours once: stand, dash back out, or dash past it and cut (`DODGE`, `FLANK`); he comes in as you pull a spent cut back (`PUNISH`). With `yields` set he gives up once a limb is gone.
 - `encounter.gd`: the clearing as a story: walk, talk, duel, yielded, end. Pure logic over the sim's state; it holds the lines and the endings and decides nothing about who gets cut.
 - `main.gd` + `main.tscn`: camera, input, HUD, round flow. Decides nothing about who gets cut.
 - `fighter_view.gd`: one low-poly swordsman, built in code from the sim's measurements, arms bent to reach the sword.

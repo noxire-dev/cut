@@ -24,6 +24,8 @@ func _init() -> void:
 		"extending_steps_him_in_and_letting_go_brings_him_back",
 		"a_dash_is_a_short_straight_burst_that_must_cool",
 		"a_man_with_his_arms_out_cannot_turn_with_a_dash_past_him",
+		"the_ronin_guards_toward_a_wind_up",
+		"the_ronin_sometimes_dashes_out_of_a_cut_and_sometimes_stands",
 		"a_sheathed_sword_neither_guards_nor_cuts",
 		"a_man_who_yields_kneels_unarmed_and_any_cut_kills_him",
 		"the_encounter_remembers_whether_you_listened_and_what_you_did",
@@ -413,6 +415,42 @@ func _a_man_with_his_arms_out_cannot_turn_with_a_dash_past_him() -> void:
 	var committed := _flank(true)
 	_check(guarded < 0.15, "in guard he turns with it and still faces you (%.2f rad off)" % guarded)
 	_check(committed > 0.3, "arms out, he is left facing where you were (%.2f rad off)" % committed)
+
+## Where the ronin's guard ends up after watching A hold his blade at `x` from out of reach.
+func _guard_against(x: float) -> float:
+	var w := Sim.new(2.8)
+	var ai := DuelAI.new(RandomNumberGenerator.new())
+	ai.wait = 99.0 # he is not coming in: this is only about his guard
+	_run(w, 0.8, func(_t: float) -> Sim.Intent: return _still(x, 0.3), func(_t: float) -> Sim.Intent:
+		var out := ai.think(w, w.b, w.a, Sim.TICK)
+		out.move = Vector2.ZERO
+		return out)
+	return ai.aim.x
+
+
+func _the_ronin_guards_toward_a_wind_up() -> void:
+	var centred := _guard_against(0.0)
+	var wound := _guard_against(0.9)
+	_check(absf(centred) < 0.15, "against a blade on the centre line his guard stays there (%.2f)" % centred)
+	_check(absf(wound) > 0.4, "against a blade wound back to one side his guard goes out to meet it (%.2f)" % wound)
+	_check(signf(_guard_against(-0.9)) == -signf(wound), "and to the other side for the other wind-up")
+
+
+func _the_ronin_sometimes_dashes_out_of_a_cut_and_sometimes_stands() -> void:
+	var dashed := 0
+	for seed_ in 40:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed_
+		var w := Sim.new(2.4)
+		var ai := DuelAI.new(rng)
+		ai.wait = 99.0
+		var did := [false]
+		_run(w, 0.4, func(_t: float) -> Sim.Intent: return _still(0.9, 0.3, true), func(_t: float) -> Sim.Intent:
+			var out := ai.think(w, w.b, w.a, Sim.TICK)
+			did[0] = did[0] or out.dash
+			return out)
+		dashed += 1 if did[0] else 0
+	_check(dashed > 8 and dashed < 30, "out of 40 ronin shown the same cut, some dash and some stand (%d dashed)" % dashed)
 
 func _a_sheathed_sword_neither_guards_nor_cuts() -> void:
 	var w := Sim.new(1.5)
