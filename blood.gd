@@ -1,17 +1,23 @@
 class_name Blood
 extends Node3D
 ## Blood by the bucket. A wound sprays under pressure, in pulses, for a couple
-## of seconds; every drop that lands leaves a splat that stays for the round.
+## of seconds. Every drop that lands leaves a splat on the ground, and a drop
+## that meets a body or a piece of one leaves a stain that moves with it.
 
-const MAX_DROPS := 700
+const MAX_DROPS := 1100
+const MAX_STAINS := 220
 const MAX_SPLATS := 1200
 const GRAVITY := 9.8
 const RED := Color(0.72, 0.02, 0.03)
 
-var time_scale := 1.0 ## follows the fight's slow motion
 var _pos := PackedVector3Array()
 var _vel := PackedVector3Array()
-var _wounds: Array[Dictionary] = [] # at, dir, age
+var _age := PackedFloat32Array()
+var _wounds: Array[Dictionary] = [] # at, dir, age, rate, on (a body the wound rides, or null)
+var _bodies: Array[Dictionary] = [] # node, a, b, r: a capsule in the node's space
+var _stains: Array[Decal] = []
+var _splat_tex: Texture2D
+var _frame := 0
 var _pools: Array[Dictionary] = [] # index, at, size
 var _drops := MultiMesh.new()
 var _splats := MultiMesh.new()
@@ -37,7 +43,8 @@ func _init() -> void:
 	var stain := StandardMaterial3D.new()
 	stain.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	stain.albedo_color = RED.darkened(0.25)
-	stain.albedo_texture = Psx.splat(3)
+	_splat_tex = Psx.splat(3)
+	stain.albedo_texture = _splat_tex
 	stain.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	stain.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	blot.material = stain
@@ -56,11 +63,24 @@ func _field(multi: MultiMesh, mesh: Mesh, count: int) -> void:
 	add_child(node)
 
 
-## Open a wound at `at` that sprays roughly along `dir`.
-func spurt(at: Vector3, dir: Vector3) -> void:
-	_wounds.append({at = at, dir = dir.normalized(), age = 0.0})
-	for i in 90:
-		_throw(at, dir.normalized(), 0.9, _rng.randf_range(3.0, 8.0))
+## Open a wound at `at` that sprays roughly along `dir`. With `on`, both are in
+## that node's space and the wound moves with it.
+func spurt(at: Vector3, dir: Vector3, on: Node3D = null, rate := 520.0, burst := 90) -> void:
+	_wounds.append({at = at, dir = dir.normalized(), age = 0.0, rate = rate, on = on})
+	var from := on.global_transform * at if on else at
+	var toward := (on.global_basis * dir if on else dir).normalized()
+	for i in burst:
+		_throw(from, toward, 0.9, _rng.randf_range(3.0, 8.0))
+
+
+## Let drops stick to a body: a capsule from `a` to `b`, radius `r`, in the node's space.
+func land_on(node: Node3D, a: Vector3, b: Vector3, r: float) -> void:
+	forget(node)
+	_bodies.append({node = node, a = a, b = b, r = r})
+
+
+func forget(node: Node3D) -> void:
+	_bodies = _bodies.filter(func(body: Dictionary) -> bool: return body.node != node)
 
 
 ## Start a pool spreading under a body.
@@ -71,7 +91,13 @@ func pool(at: Vector3) -> void:
 func clear() -> void:
 	_pos.clear()
 	_vel.clear()
+	_age.clear()
 	_wounds.clear()
+	_bodies.clear()
+	for stain in _stains:
+		if is_instance_valid(stain):
+			stain.queue_free()
+	_stains.clear()
 	_pools.clear()
 	_landed = 0
 	_drops.visible_instance_count = 0
@@ -84,6 +110,7 @@ func _throw(at: Vector3, dir: Vector3, scatter: float, speed: float) -> void:
 	var wild := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1)) * scatter
 	_pos.append(at)
 	_vel.append((dir + wild).normalized() * speed)
+	_age.append(0.0)
 
 
 ## Put a splat on the ground and return its slot. Old ones are reused once the field is full.
@@ -100,18 +127,41 @@ func _place(index: int, at: Vector3, size: float, stretch: float, turn: float) -
 	_splats.set_instance_transform(index, Transform3D(basis, Vector3(at.x, 0.02 + (index % 60) * 0.0005, at.z)))
 
 
-func _process(delta: float) -> void:
-	var dt := delta * time_scale
+## Leave a stain on a body where a drop struck it. A Decal projects along its
+## own -Y, so it is turned to face the way the drop was flying.
+func _mark(body: Node3D, at: Vector3, flight: Vector3) -> void:
+	var stain := Decal.new()
+	var size := _rng.randf_range(0.12, 0.3)
+	stain.size = Vector3(size, 0.3, size)
+	stain.texture_albedo = _splat_tex
+	stain.modulate = RED.darkened(0.15)
+	body.add_child(stain)
+	stain.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, -flight.normalized())).rotated(flight.normalized(), _rng.randf() * TAU), at)
+	_stains.append(stain)
+	if _stains.size() > MAX_STAINS:
+		var oldest: Decal = _stains.pop_front()
+		if is_instance_valid(oldest):
+			oldest.queue_free()
+
+
+func _process(dt: float) -> void:
 	if dt <= 0.0:
 		return
+	_frame += 1
+	_wounds = _wounds.filter(func(w: Dictionary) -> bool: return w.age < 2.4 and (w.on == null or is_instance_valid(w.on)))
+	_bodies = _bodies.filter(func(body: Dictionary) -> bool: return is_instance_valid(body.node) and body.node.is_inside_tree())
+	var capsules: Array[Array] = [] # this frame's bodies in world space
+	for body in _bodies:
+		var place: Transform3D = body.node.global_transform
+		capsules.append([place * body.a, place * body.b, body.r, body.node])
 
 	for wound in _wounds:
 		wound.age += dt
 		var pressure: float = exp(-wound.age * 1.3) * (0.55 + 0.45 * sin(wound.age * 16.0)) # a heartbeat
-		for i in int(520.0 * pressure * dt + _rng.randf()):
-			_throw(wound.at, wound.dir, 0.3, (3.0 + 6.0 * pressure) * _rng.randf_range(0.6, 1.0))
-		wound.at.y = move_toward(wound.at.y, 0.25, dt * 1.2) # the body is going down
-	_wounds = _wounds.filter(func(w): return w.age < 2.4)
+		var from: Vector3 = wound.on.global_transform * wound.at if wound.on else wound.at
+		var toward: Vector3 = wound.on.global_basis * wound.dir if wound.on else wound.dir
+		for i in int(wound.rate * pressure * dt + _rng.randf()):
+			_throw(from, toward, 0.3, (3.0 + 6.0 * pressure) * _rng.randf_range(0.6, 1.0))
 
 	for puddle in _pools:
 		if puddle.size < 1.7:
@@ -125,13 +175,32 @@ func _process(delta: float) -> void:
 		if _pos[i].y <= 0.0:
 			var along := Vector2(_vel[i].x, _vel[i].z)
 			_stain(_pos[i], _rng.randf_range(0.08, 0.4), 1.0 + minf(along.length() * 0.3, 1.8), atan2(along.x, along.y))
-			_pos[i] = _pos[_pos.size() - 1]
-			_vel[i] = _vel[_vel.size() - 1]
-			_pos.resize(_pos.size() - 1)
-			_vel.resize(_vel.size() - 1)
+			_drop(i)
 			continue
+		_age[i] += dt
+		# A third of the drops are tested each frame. A drop is let clear of its own wound first.
+		if _age[i] > 0.12 and (i + _frame) % 3 == 0:
+			var struck: Node3D = null
+			for capsule in capsules:
+				if Geometry3D.get_closest_point_to_segment(_pos[i], capsule[0], capsule[1]).distance_to(_pos[i]) < capsule[2]:
+					struck = capsule[3]
+					break
+			if struck:
+				_mark(struck, _pos[i], _vel[i])
+				_drop(i)
+				continue
 		var speed := _vel[i].length()
 		var basis := Basis(Quaternion(Vector3.UP, _vel[i] / speed)) * Basis.from_scale(Vector3(1.0, 0.6 + speed * 0.14, 1.0))
 		_drops.set_instance_transform(i, Transform3D(basis, _pos[i]))
 		i += 1
 	_drops.visible_instance_count = _pos.size()
+
+
+func _drop(i: int) -> void:
+	var last := _pos.size() - 1
+	_pos[i] = _pos[last]
+	_vel[i] = _vel[last]
+	_age[i] = _age[last]
+	_pos.resize(last)
+	_vel.resize(last)
+	_age.resize(last)

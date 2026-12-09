@@ -39,6 +39,24 @@ static func noise(size: int, low: float, high: float, seed_: int, blotch := 0, s
 	return ImageTexture.create_from_image(image)
 
 
+## The face of a cut: meat, marbled, with a bone in the middle.
+static func flesh() -> ImageTexture:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 12
+	var size := 16
+	var image := Image.create(size, size, false, Image.FORMAT_RGB8)
+	for y in size:
+		for x in size:
+			var from_middle := ((Vector2(x, y) + Vector2(0.5, 0.5)) / size * 2.0 - Vector2.ONE).length()
+			var meat := Color(0.78, 0.03, 0.05).darkened(rng.randf() * 0.35)
+			if from_middle < 0.2:
+				meat = Color(0.92, 0.9, 0.82)
+			elif from_middle < 0.32:
+				meat = Color(0.4, 0.0, 0.02)
+			image.set_pixel(x, y, meat)
+	return ImageTexture.create_from_image(image)
+
+
 ## A blood splat: a lobed blot with a few thrown drops, hard-edged.
 static func splat(seed_: int) -> ImageTexture:
 	var rng := RandomNumberGenerator.new()

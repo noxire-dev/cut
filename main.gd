@@ -39,7 +39,9 @@ var _sfx := Sfx.new()
 var _spark := MeshInstance3D.new() ## glows where the blades touch
 var _mark := MeshInstance3D.new() ## floats over the man you are facing, when there are two
 var _sparks: CPUParticles3D
-var _gore := Blood.new()
+var _blood := Blood.new()
+var _gore := Gore.new(_blood)
+var _then := Time.get_ticks_usec()
 var _dust: CPUParticles3D
 
 var _demo := false
@@ -52,10 +54,10 @@ var _hints := true
 var _toast := ""
 var _toast_left := 0.0
 
-var _over := 0.0 ## seconds since the round ended, 0 while fighting
+var _over := 0.0 ## real seconds since the round ended, 0 while fighting
 var _score := Vector2i.ZERO ## x you, y them
 var _shake := 0.0
-var _freeze := 0.0 ## seconds of hit-stop left
+var _freeze := 0.0 ## real seconds of hit-stop left
 var _was_bound := false
 var _arm := 0.0 ## last tick's lever arm, to hear the contact slide
 var _slide := 0.0 ## m/s the contact is travelling along the player's blade
@@ -91,8 +93,13 @@ func _ready() -> void:
 	_dust.spread = 8.0
 	_dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	_dust.emission_box_extents = Vector3(14, 1.4, 14)
-	for node in [_spark, _mark, _sparks, _dust, _gore]:
+	for node in [_spark, _mark, _sparks, _dust, _blood, _gore]:
 		_stage.add_child(node)
+	var floor_body := StaticBody3D.new() # for the pieces to land on; the fighters do not use physics
+	var floor_shape := CollisionShape3D.new()
+	floor_shape.shape = WorldBoundaryShape3D.new()
+	floor_body.add_child(floor_shape)
+	_stage.add_child(floor_body)
 	_dust.emitting = true
 
 	_plant_trunks()
@@ -247,9 +254,15 @@ func _reset() -> void:
 	_over = 0.0
 	_was_bound = false
 	_gore.clear()
+	_blood.clear()
+	_flash.color.a = 0.0
 	for k in _views.size():
 		_views[k].visible = k <= _foes
 		_views[k].clear()
+		for stain: Node in _views[k].stains():
+			stain.queue_free()
+		if k <= _foes:
+			_blood.land_on(_views[k].body, Vector3(0, 0.15, 0), Vector3(0, 1.6, 0), 0.24)
 
 
 func _standing() -> int:
@@ -263,22 +276,16 @@ func _standing() -> int:
 func _physics_process(delta: float) -> void:
 	if not _running():
 		return
-	if _freeze > 0.0: # hit-stop: the world holds for a few frames on a hard clash or a cut
-		_freeze -= delta
-		return
-	if _over > 0.0:
-		_over += delta
-		if _over > 2.6:
-			_reset()
-			return
 	var me := _world.a
 	var mine := _pose if _pose else (_stand.think(_world, me, _world.fighters[me.target], Sim.TICK) if _demo else _player())
 	var intents: Array = [mine]
 	var alone := _standing() == 1
 	for k in _foes:
 		intents.append(_ais[k].think(_world, _world.fighters[k + 1], me, Sim.TICK, alone or me.target == k + 1))
-	var slow := _over > 0.0 and _over < 0.9 # the last cut lands in slow motion
-	_world.step(intents, Sim.TICK * (0.25 if slow else 1.0))
+	_world.step(intents)
+	for f in _world.fighters:
+		if f.alive:
+			_gore.sweep(f) # the fallen can still be cut
 
 	var bind := _world.contact
 	if bind and not _was_bound:
@@ -296,10 +303,13 @@ func _physics_process(delta: float) -> void:
 
 	if _world.hits.is_empty():
 		return
-	for hit in _world.hits: # up, along the cut, and away from the man who made it
-		var swing := hit.by.hilt_vel + hit.by.vel * Sim.BLADE
-		_gore.spurt(hit.point, Vector3.UP * 0.9 + swing.normalized() * 0.7 + (hit.on.pos - hit.by.pos).normalized() * 0.3)
-		_gore.pool(hit.on.pos)
+	for hit in _world.hits:
+		var struck := _world.fighters.find(hit.on)
+		_gore.kill(_views[struck], hit)
+		_views[struck].visible = false
+		_blood.forget(_views[struck].body)
+		_blood.pool(hit.on.pos)
+		_views[_world.fighters.find(hit.by)].wet(1.0)
 	_sfx.thud()
 	_shake = 0.12
 	_freeze = 0.07
@@ -350,6 +360,17 @@ func _hint_text() -> String:
 
 func _process(delta: float) -> void:
 	var running := _running()
+	# Slow motion, hit-stop and pause all go through the engine's clock, so the sim,
+	# the flying pieces and the blood slow down together. These timers run on the wall clock.
+	var now := Time.get_ticks_usec()
+	var real := minf((now - _then) / 1e6, 0.1)
+	_then = now
+	_freeze = maxf(_freeze - real, 0.0)
+	if running and _over > 0.0:
+		_over += real
+		if _over > 4.5:
+			_reset()
+	Engine.time_scale = 0.0 if not running else (0.03 if _freeze > 0.0 else (0.25 if _over > 0.0 and _over < 0.9 else 1.0))
 	var me := _world.a
 	var foe := _world.fighters[me.target]
 	var bind := _world.contact
@@ -365,10 +386,10 @@ func _process(delta: float) -> void:
 	_reticle.queue_redraw()
 	_edges.visible = running
 	_edges.queue_redraw()
-	_toast_left -= delta
+	_toast_left -= real
 	_score_label.text = "YOU    %d  —  %d    RONIN" % [_score.x, _score.y] + ("  ×2" if _foes == 2 else "")
 	_hint.text = _hint_text()
-	_flash.color.a = move_toward(_flash.color.a, 0.0, delta / 1.5)
+	_flash.color.a = move_toward(_flash.color.a, 0.0, real / 1.5)
 
 	for k in _world.fighters.size():
 		_views[k].show_fighter(_world.fighters[k], delta)
@@ -379,7 +400,6 @@ func _process(delta: float) -> void:
 	_mark.visible = running and _standing() > 1
 	_mark.position = foe.pos + Vector3.UP * 1.95
 	_dust.position = me.pos + Vector3(-6, 1.5, 0)
-	_gore.time_scale = 0.0 if not running or _freeze > 0.0 else (0.25 if _over > 0.0 and _over < 0.9 else 1.0)
 	_sfx.bind(bind.force if bind and running else 0.0, _slide, delta)
 	_sfx.swing((me.hilt_vel + me.vel * Sim.BLADE).length() if running and me.alive else 0.0, delta)
 
@@ -453,13 +473,29 @@ func _take_shots(dir: String) -> void:
 	while _over < 0.5:
 		await get_tree().process_frame
 	await _shot(dir, "over", 0)
-	_reset() # a wound opened by hand in plain view, to see the spray and what it leaves
+	_reset() # a cut made by hand in plain view: a level swing through the chest, then two more slices
 	_pose = Sim.Intent.new()
-	_gore.spurt(_world.b.pos + Vector3.UP * 1.3, Vector3(0.6, 0.9, 0.5))
-	_gore.pool(_world.b.pos)
+	var foe := _world.b
+	foe.alive = false
+	var cut := Sim.Hit.new()
+	cut.by = _world.a
+	cut.on = foe
+	cut.point = foe.pos + Vector3.UP * 1.25
+	cut.dir = Vector3.BACK
+	cut.vel = Vector3(6, 1.5, 0)
+	_gore.kill(_views[1], cut)
+	_views[1].visible = false
+	_blood.forget(_views[1].body)
+	_blood.pool(foe.pos)
 	await _shot(dir, "spray", 25)
-	await _shot(dir, "blood", 200)
+	for height: float in [0.75, 0.4]:
+		for chunk: Gore.Chunk in _gore.chunks.duplicate():
+			if chunk.cuttable:
+				_gore.slice(chunk, Plane(Vector3(0.2, 1, 0).normalized(), foe.pos + Vector3.UP * height), Vector3(5, 0, 0))
+	await _shot(dir, "slices", 45)
+	await _shot(dir, "blood", 220)
 	_pose = null
+	_reset()
 	_foes = 2
 	_reset()
 	while _world.a.pos.distance_to(_world.fighters[_world.a.target].pos) > 2.4:

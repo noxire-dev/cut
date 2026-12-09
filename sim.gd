@@ -77,6 +77,8 @@ class Hit:
 	var by: Fighter
 	var on: Fighter
 	var point: Vector3
+	var dir: Vector3 ## the blade's direction as it landed
+	var vel: Vector3 ## how the blade was moving through him there
 
 
 var fighters: Array[Fighter] = [] ## fighters[0] is the player, the rest are against it
@@ -214,6 +216,8 @@ func _strike(x: Fighter, y: Fighter) -> Hit:
 			hit.by = x
 			hit.on = y
 			hit.point = on_blade
+			hit.dir = x.dir
+			hit.vel = v
 			return hit
 		if not grazes.has(x):
 			grazes.append(x)

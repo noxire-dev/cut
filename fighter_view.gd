@@ -8,15 +8,15 @@ const TRAIL := 10
 const UPPER := 0.3 ## shoulder to elbow
 const FORE := 0.3 ## elbow to wrist
 
-var _body := Node3D.new()
+var body := Node3D.new() ## blood stains are parented here, so they move with him
+var _body := body
 var _sword := Node3D.new()
 var _arms: Array[Array] = [] # per arm: [sleeve, forearm, hand]
-var _limp: Array[MeshInstance3D] = [] # arms at the sides, shown once he has fallen
+var _steel: ShaderMaterial
 var _trail := ImmediateMesh.new()
 var _trail_mat := StandardMaterial3D.new()
 var _mids: Array[Vector3] = []
 var _tips: Array[Vector3] = []
-var _fall := 0.0
 var _stride := 0.0
 
 
@@ -27,7 +27,8 @@ func _init(look: Dictionary) -> void:
 	var skin := Psx.mat(look.skin)
 	var hair := Psx.mat(look.hair)
 	var lacquer := Psx.mat(Color(0.05, 0.05, 0.05))
-	var steel := Psx.mat(Color.WHITE, null, Vector2.ONE, 0.6)
+	_steel = Psx.mat(Color.WHITE, null, Vector2.ONE, 0.6)
+	var steel := _steel
 
 	_piece(_body, _prism(0.17, 0.34, 0.95), pleats, Vector3(0, 0.475, 0), Vector3(1, 1, 0.8)) # hakama
 	_piece(_body, _prism(0.185, 0.185, 0.09), Psx.mat(look.hakama.lerp(look.kimono, 0.5)), Vector3(0, 0.97, 0), Vector3(1, 1, 0.78)) # obi
@@ -49,11 +50,6 @@ func _init(look: Dictionary) -> void:
 		"band":
 			_piece(_body, _box(Vector3(0.2, 0.07, 0.2)), hair, Vector3(0, 1.68, -0.015))
 			_piece(_body, _prism(0.112, 0.112, 0.03), Psx.mat(Color(0.95, 0.95, 0.95)), Vector3(0, 1.635, 0))
-	for side in [-1.0, 1.0]:
-		var limp := _piece(_body, _box(Vector3(0.11, 0.56, 0.12)), cloth, Vector3(side * 0.25, 1.14, 0))
-		limp.visible = false
-		_limp.append(limp)
-
 	_piece(_sword, _box(Vector3(0.014, Sim.BLADE, 0.04)), steel, Vector3(0, Sim.BLADE / 2.0, 0))
 	_piece(_sword, _prism(0.05, 0.05, 0.012), lacquer, Vector3.ZERO)
 	_piece(_sword, _box(Vector3(0.028, 0.26, 0.036)), Psx.mat(Color(0.3, 0.3, 0.3), Psx.noise(8, 0.3, 1.0, 4), Vector2(1, 4)), Vector3(0, -0.13, 0))
@@ -75,30 +71,49 @@ func _init(look: Dictionary) -> void:
 		add_child(node)
 
 
-## Forget the trail, so a new round does not streak across the field.
+## A new round: no trail streaking across the field, no blood on him or his blade.
 func clear() -> void:
 	_mids.clear()
 	_tips.clear()
+	_trail.clear_surfaces()
+	wet(0.0)
+
+
+## How bloody the blade is, 0 to 1.
+func wet(amount: float) -> void:
+	_steel.set_shader_parameter("albedo", Color.WHITE.lerp(Blood.RED, amount * 0.85))
+
+
+## Everything he is made of except the sword, as it stands this frame. Gore cuts these up.
+func pieces() -> Array:
+	var all: Array = _body.get_children().filter(func(node: Node) -> bool: return node is MeshInstance3D)
+	for arm in _arms:
+		all.append_array(arm)
+	return all
+
+
+func sword_pieces() -> Array:
+	return _sword.get_children()
+
+
+## The blood that has landed on him.
+func stains() -> Array:
+	return _body.get_children().filter(func(node: Node) -> bool: return node is Decal)
 
 
 func show_fighter(f: Sim.Fighter, delta: float) -> void:
-	_fall = 0.0 if f.alive else minf(1.0, _fall + delta * 2.2)
+	if not f.alive:
+		return # Gore has him now
 	var pace := f.body_vel.length()
 	_stride += pace * delta * 5.0
 	var lean := f.ext * 0.12 + f.body_vel.dot(f.facing) * 0.03 # into a lunge, and into a step
 	_body.position = f.pos + Vector3.UP * (absf(sin(_stride)) * 0.025 * minf(pace, 1.0))
-	_body.rotation = Vector3(lean - _fall * 1.5, atan2(f.facing.x, f.facing.z), 0.0)
-
-	# A fallen fighter's sword drops and lies flat.
-	var flat := Vector3(f.dir.x, 0.0, f.dir.z).normalized()
-	_sword.position = f.hilt.lerp(Vector3(f.hilt.x, 0.03, f.hilt.z), _fall)
-	_sword.basis = Basis(Quaternion(Vector3.UP, f.dir.lerp(flat, _fall).normalized()))
+	_body.rotation = Vector3(lean, atan2(f.facing.x, f.facing.z), 0.0)
+	_sword.position = f.hilt
+	_sword.basis = Basis(Quaternion(Vector3.UP, f.dir))
 
 	for i in 2:
 		var side := 1.0 if i else -1.0
-		for part: MeshInstance3D in _arms[i]:
-			part.visible = f.alive
-		_limp[i].visible = not f.alive
 		var shoulder := f.pos + Vector3.UP * 1.38 + f.right * (side * 0.21) + f.facing * (sin(lean) * 1.38)
 		var hand := f.hilt - f.dir * (0.04 if i else 0.2)
 		# Two bones: the elbow sits off the shoulder-hand line, down and out to the side.
@@ -121,7 +136,7 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 		_mids.pop_back()
 		_tips.pop_back()
 	var tip_speed := (f.hilt_vel + f.vel * Sim.BLADE).length()
-	var opacity := clampf((tip_speed - Sim.CUT_SPEED) / 6.0, 0.0, 0.55) if f.alive else 0.0
+	var opacity := clampf((tip_speed - Sim.CUT_SPEED) / 6.0, 0.0, 0.55)
 	_trail.clear_surfaces()
 	if opacity > 0.0 and _mids.size() > 1:
 		_trail_mat.albedo_color = Color(1, 1, 1, opacity)
