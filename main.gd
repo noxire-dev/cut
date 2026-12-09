@@ -14,7 +14,7 @@ W A S D   step          Q  or  WHEEL   face the other man
 -  /  =   mouse speed          H   hints          F11   fullscreen
 
 A blade in the way stops a blade. Meet his near your hands and you move him.
-An arm or a leg can be cut and a man fights on. The body or the head ends it.
+An arm or a leg can be cut off and a man fights on. The body or the head ends it.
 
 click to draw"""
 
@@ -327,16 +327,17 @@ func _land(hit: Sim.Hit) -> void:
 	var mine := hit.on == _world.a
 	_views[_world.fighters.find(hit.by)].wet(1.0)
 	if hit.part == Sim.Part.ARM:
-		_gore.sever(view, hit, view.arm_bones(hit.arm, hit.whole))
-		view.lose_arm(hit.arm, hit.whole)
+		_gore.sever(view, hit, view.arm_bones(hit.limb, hit.whole))
+		view.lose_arm(hit.limb, hit.whole)
 		_say("YOUR ARM IS GONE  ·  one hand holds the sword, and it gives way sooner" if mine else "YOU TOOK HIS ARM  ·  his blade is weaker now")
-	elif hit.part == Sim.Part.LEG and not hit.fatal:
-		_gore.bleed(view, hit)
-		_say("YOUR LEG IS CUT  ·  you can barely step" if mine else "YOU CUT HIS LEG  ·  he cannot chase you")
+	elif hit.part == Sim.Part.LEG:
+		_gore.sever(view, hit, view.leg_bones(hit.limb, hit.whole))
+		view.lose_leg(hit.limb, hit.whole)
+		_say("YOUR LEG IS GONE  ·  you can barely step" if mine else "YOU TOOK HIS LEG  ·  he cannot chase you")
 	if mine:
 		_flash.color.a = 0.25
 	if hit.fatal:
-		_gore.kill(view, hit, hit.part != Sim.Part.ARM)
+		_gore.kill(view, hit, hit.part == Sim.Part.VITAL)
 		view.visible = false
 		_blood.forget(view.body)
 		_blood.pool(hit.on.pos)
@@ -496,7 +497,7 @@ func _take_shots(dir: String) -> void:
 	wound.by = _world.a
 	wound.on = hurt
 	wound.part = Sim.Part.ARM
-	wound.arm = 1
+	wound.limb = 1
 	wound.fatal = false
 	wound.point = Sim.arm_of(hurt, 1)[0].lerp(Sim.arm_of(hurt, 1)[1], 0.7)
 	wound.dir = Vector3.BACK
@@ -505,9 +506,10 @@ func _take_shots(dir: String) -> void:
 	_land(wound)
 	await _shot(dir, "arm", 30)
 	wound.part = Sim.Part.LEG
-	wound.point = hurt.pos + Vector3(0.1, 0.5, 0.2)
-	wound.vel = Vector3(6, 0, 0)
-	hurt.lame = true
+	wound.limb = 0
+	wound.point = Sim.leg_of(hurt, 0)[0].lerp(Sim.leg_of(hurt, 0)[1], 0.7)
+	wound.vel = Vector3(6, -1, 0)
+	hurt.legs[0] = false
 	_land(wound)
 	await _shot(dir, "wounds", 60)
 	_reset() # a cut made by hand in plain view: a level swing through the chest, then two more slices

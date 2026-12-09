@@ -4,7 +4,7 @@ A Godot 4.6 prototype of one mechanic: a lock-on samurai duel where the mouse is
 sword and blades physically stop each other. There is no parry button. A guard is a blade in the
 way, and a bind is won by leverage (meet his blade near your hands) and pressure (aim past the
 contact). Shift+mouse moves the hands while the tip keeps its spot, which levels a tilted blade,
-brings the grip to the contact, or sets up a thrust under his guard. A cut to the body or the head kills. A cut to an arm takes that hand off the sword (one hand holds a weaker blade) and a cut to the legs lames him; the second wound of either kind fells him. The fight is one against one or one against two (keys 1 and 2), with Q
+brings the grip to the contact, or sets up a thrust under his guard. A cut to the body or the head kills. A cut to an arm takes that hand off the sword (one hand holds a weaker blade) and a cut to a leg takes the leg, so he hobbles on the other; the second wound of either kind fells him. From the front a man's hands and blade cover his arms and legs, so limbs are mostly lost when he extends or is caught from the side. The fight is one against one or one against two (keys 1 and 2), with Q
 or the wheel moving the lock, and so the camera, to the other man.
 
 It exists to answer whether that feels good. It is not the game yet.

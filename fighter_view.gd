@@ -20,6 +20,8 @@ var _mids: Array[Vector3] = []
 var _tips: Array[Vector3] = []
 var _stride := 0.0
 var _lost: Array[int] = [0, 0] # per arm: 0 whole, 1 cut below the elbow, 2 gone at the shoulder
+var _legs: Array[Array] = [] # per leg: [hip pivot, knee pivot, thigh, shin, foot]
+var _lost_legs: Array[int] = [0, 0] # per leg: 0 whole, 1 cut below the knee, 2 gone at the hip
 
 
 ## look: kimono, hakama, skin, hair (Colors) and head: "kasa" (straw hat), "knot" or "band".
@@ -32,9 +34,21 @@ func _init(look: Dictionary) -> void:
 	_steel = Psx.mat(Color.WHITE, null, Vector2.ONE, 0.6)
 	var steel := _steel
 
-	# The hakama is in two lengths so that he can fold at the knee when he falls.
-	_bones.thighs = [_piece(_body, _prism(0.17, 0.255, 0.475), pleats, Vector3(0, 0.7125, 0), Vector3(1, 1, 0.8))]
-	_bones.shins = [_piece(_body, _prism(0.255, 0.34, 0.475), pleats, Vector3(0, 0.2375, 0), Vector3(1, 1, 0.8))]
+	# Two wide trouser legs, each turning at the hip and the knee. Leg 0 is his left, as in
+	# the sim, which is +X here: the body's +Z faces forward.
+	for i in 2:
+		var hip := Node3D.new()
+		hip.position = Vector3(0.1 if i == 0 else -0.1, 0.95, 0)
+		_body.add_child(hip)
+		var knee := Node3D.new()
+		knee.position = Vector3(0, -0.46, 0)
+		hip.add_child(knee)
+		var thigh := _piece(hip, _prism(0.1, 0.125, 0.46), pleats, Vector3(0, -0.23, 0), Vector3(1, 1, 0.9))
+		var shin := _piece(knee, _prism(0.125, 0.165, 0.42), pleats, Vector3(0, -0.21, 0), Vector3(1, 1, 0.9))
+		var foot := _piece(knee, _box(Vector3(0.09, 0.06, 0.2)), skin, Vector3(0, -0.455, 0.05))
+		_legs.append([hip, knee, thigh, shin, foot])
+		_bones["thigh%d" % i] = [thigh]
+		_bones["shin%d" % i] = [shin, foot]
 	_bones.torso = [
 		_piece(_body, _prism(0.185, 0.185, 0.09), Psx.mat(look.hakama.lerp(look.kimono, 0.5)), Vector3(0, 0.97, 0), Vector3(1, 1, 0.78)), # obi
 		_piece(_body, _prism(0.215, 0.175, 0.46), cloth, Vector3(0, 1.23, 0), Vector3(1, 1, 0.68)), # kimono
@@ -88,8 +102,12 @@ func clear() -> void:
 	_trail.clear_surfaces()
 	wet(0.0)
 	_lost = [0, 0]
+	_lost_legs = [0, 0]
 	for arm in _arms:
 		for part: MeshInstance3D in arm:
+			part.visible = true
+	for leg in _legs:
+		for part: Node3D in leg:
 			part.visible = true
 
 
@@ -103,7 +121,7 @@ func wet(amount: float) -> void:
 func bones() -> Dictionary:
 	var left := _bones.duplicate()
 	for i in 2:
-		for bone in arm_bones(i, true).slice(0, _lost[i]):
+		for bone in arm_bones(i, true).slice(0, _lost[i]) + leg_bones(i, true).slice(0, _lost_legs[i]):
 			left.erase(bone)
 	return left
 
@@ -114,6 +132,21 @@ func arm_bones(i: int, whole: bool) -> Array[String]:
 	if whole:
 		taken.append("upper%d" % i)
 	return taken
+
+
+## The bones a cut to leg `i` takes off: the shin and foot, and the thigh with them if it was cut above the knee.
+func leg_bones(i: int, whole: bool) -> Array[String]:
+	var taken: Array[String] = ["shin%d" % i]
+	if whole:
+		taken.append("thigh%d" % i)
+	return taken
+
+
+func lose_leg(i: int, whole: bool) -> void:
+	_lost_legs[i] = 2 if whole else 1
+	_legs[i][2].visible = not whole
+	_legs[i][3].visible = false
+	_legs[i][4].visible = false
 
 
 ## Arm `i` has been cut off and Gore has the pieces: stop drawing them here.
@@ -128,9 +161,10 @@ func lose_arm(i: int, whole: bool) -> void:
 func joints() -> Array:
 	var all := [
 		["torso", "head", _body.to_global(Vector3(0, 1.47, 0)), 0.6],
-		["torso", "thighs", _body.to_global(Vector3(0, 0.95, 0)), 0.9],
-		["thighs", "shins", _body.to_global(Vector3(0, 0.475, 0)), 1.1],
 	]
+	for i in 2:
+		all.append(["torso", "thigh%d" % i, (_legs[i][0] as Node3D).global_position, 0.9])
+		all.append(["thigh%d" % i, "shin%d" % i, (_legs[i][1] as Node3D).global_position, 1.1])
 	for i in 2: # a sleeve runs from the shoulder at its -Y end to the elbow at its +Y end
 		var sleeve: MeshInstance3D = _arms[i][0]
 		all.append(["torso", "upper%d" % i, sleeve.to_global(Vector3(0, -0.5, 0)), 1.4])
@@ -157,6 +191,10 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 	var limp := 3.0 if f.lame else 1.0 # a cut leg drags: he sinks on every step and rolls over it
 	_body.position = f.pos + Vector3.UP * (absf(sin(_stride)) * 0.025 * limp * minf(pace * limp, 1.0) - (0.05 if f.lame else 0.0))
 	_body.rotation = Vector3(lean, atan2(f.facing.x, f.facing.z), sin(_stride) * 0.07 * minf(pace * limp, 1.0) if f.lame else 0.0)
+	for i in 2: # a guard stance, left foot forward, and a stride that swings from the hip
+		var swing := sin(_stride + PI * i) * 0.4 * minf(pace, 1.0) if not f.lame else 0.0
+		(_legs[i][0] as Node3D).rotation.x = swing + (-0.12 if i == 0 else 0.12)
+		(_legs[i][1] as Node3D).rotation.x = maxf(swing, 0.0) * 0.8 + 0.06
 	_sword.position = f.hilt
 	_sword.basis = _up_to(f.dir)
 

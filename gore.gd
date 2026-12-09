@@ -90,7 +90,7 @@ func bleed(view: FighterView, hit: Sim.Hit) -> void:
 	_blood.spurt(view.body.to_local(hit.point), view.body.global_basis.inverse() * (Vector3.UP * 0.6 + hit.vel.normalized()), view.body, 260.0, 60)
 
 
-## Take the named bones off a man still standing (an arm, cut by `hit`), slice
+## Take the named bones off a man still standing (an arm or a leg, cut by `hit`), slice
 ## them along the cut and let them fall. The view is told to stop drawing them by the caller.
 func sever(view: FighterView, hit: Sim.Hit, names: Array[String]) -> void:
 	var across := hit.dir.cross(hit.vel)
@@ -141,8 +141,6 @@ func kill(view: FighterView, hit: Sim.Hit, open := true) -> void:
 	knock = knock.normalized() if knock.length() > 0.01 else Vector3.ZERO
 
 	var bones := _take(view, view.bones().keys(), knock * 0.5)
-	# He would stand for ever on the hem of his hakama: take his feet from under him.
-	(bones.shins as Chunk).angular_velocity = Vector3.UP.cross(knock) * -2.5 + _wild() * 0.6
 
 	var made: Array[Chunk] = []
 	var wounded := false

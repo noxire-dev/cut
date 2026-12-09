@@ -219,7 +219,7 @@ func _one_against_two_runs_to_a_finish() -> void:
 
 
 ## Put A's blade through `point` on B, moving at 8 rad/s across `sweep`, and run one tick.
-## Returns the hits of that tick.
+## Returns the hits on B in that tick.
 func _swing_through(w: Sim, point: Vector3, sweep: Vector3) -> Array:
 	var x := w.a
 	x.ext = 1.0
@@ -231,7 +231,8 @@ func _swing_through(w: Sim, point: Vector3, sweep: Vector3) -> Array:
 	x.vel = (sweep - x.dir * sweep.dot(x.dir)).normalized() * 8.0
 	var hold := Sim.Intent.new(Vector2.ZERO, true)
 	w.step([hold, _still(0, 0.1)])
-	return w.hits
+	# Standing this close can shove B's blade into A; only what A's swing did is of interest.
+	return w.hits.filter(func(hit: Sim.Hit) -> bool: return hit.on == w.b)
 
 
 func _reach_out(f: Sim.Fighter) -> void:
@@ -253,7 +254,7 @@ func _a_cut_to_the_arm_takes_the_arm_and_the_second_takes_the_man() -> void:
 	_reach_out(w.b) # held in close his arms are against his chest, and a cut there kills him
 	var arm := Sim.arm_of(w.b, 1)
 	var hits := _swing_through(w, arm[0].lerp(arm[1], 0.8), Vector3.DOWN)
-	_check(hits.size() == 1 and hits[0].part == Sim.Part.ARM and hits[0].arm == 1, "the right forearm is hit (%d hits)" % hits.size())
+	_check(hits.size() == 1 and hits[0].part == Sim.Part.ARM and hits[0].limb == 1, "the right forearm is hit (%d hits)" % hits.size())
 	if hits.size() != 1:
 		return
 	_check(not hits[0].fatal and w.b.alive, "he is still standing")
@@ -268,15 +269,31 @@ func _a_cut_to_the_arm_takes_the_arm_and_the_second_takes_the_man() -> void:
 	_check(hits.size() == 1 and hits[0].fatal and not w.b.alive, "losing the second arm fells him")
 
 
+## Lay A's blade level through leg `k` of B from that leg's side, moving forward fast
+## enough to cut, and apply what it does. From the front his hands and blade cover his legs.
+func _cut_leg(w: Sim, k: int, along: float) -> Sim.Hit:
+	var leg := Sim.leg_of(w.b, k)
+	var out := w.b.right * (1.0 if k else -1.0)
+	w.a.hilt = leg[0].lerp(leg[1], along) + out * (Sim.BLADE * 0.9)
+	w.a.dir = -out
+	w.a.tip = w.a.hilt + w.a.dir * Sim.BLADE
+	w.a.hilt_vel = Vector3.ZERO
+	w.a.vel = w.b.facing * 8.0
+	var hit := w._strike(w.a, w.b)
+	if hit:
+		w._wound(hit)
+	return hit
+
+
 func _a_cut_to_the_legs_lames_him_and_the_second_fells_him() -> void:
-	var w := Sim.new(1.1)
-	var shin := w.b.pos + Vector3(0, 0.55, 0.15)
-	var hits := _swing_through(w, shin, Vector3.RIGHT)
-	_check(hits.size() == 1 and hits[0].part == Sim.Part.LEG, "the legs are hit (%d hits)" % hits.size())
-	if hits.size() != 1:
+	var w := Sim.new(3.0)
+	var hit := _cut_leg(w, 1, 0.7)
+	_check(hit != null and hit.part == Sim.Part.LEG and hit.limb == 1, "his right leg is hit")
+	if hit == null:
 		return
-	_check(not hits[0].fatal and w.b.alive and w.b.lame, "he is lamed, not felled")
-	var sound := Sim.new(6.0)
+	_check(not hit.fatal and w.b.alive and w.b.lame and w.b.legs == [true, false], "he has lost that leg, not his life")
+	_check(not hit.whole, "a cut below the knee leaves the thigh")
+	var sound := Sim.new(3.0)
 	var from := w.b.pos
 	var walk := Sim.Intent.new()
 	walk.move = Vector2(1, 0) # sideways, so nobody runs into anybody
@@ -284,12 +301,11 @@ func _a_cut_to_the_legs_lames_him_and_the_second_fells_him() -> void:
 		w.step([_still(0, 1), walk])
 		sound.step([_still(0, 1), walk])
 	var limped := w.b.pos.distance_to(from)
-	var walked := sound.b.pos.distance_to(Vector3(0, 0, -3))
+	var walked := sound.b.pos.distance_to(from)
 	_check(absf(limped / walked - Sim.LAME) < 0.1, "he walks at %.2f of a sound man's pace (%.2f)" % [Sim.LAME, limped / walked])
-	w = Sim.new(1.1)
-	w.b.lame = true
-	hits = _swing_through(w, w.b.pos + Vector3(0, 0.55, 0.15), Vector3.RIGHT)
-	_check(hits.size() == 1 and hits[0].fatal and not w.b.alive, "a second cut to the legs fells him")
+	hit = _cut_leg(w, 0, 0.3)
+	_check(hit != null and hit.whole, "a cut above the knee takes the whole leg")
+	_check(hit != null and hit.fatal and not w.b.alive, "losing the second leg fells him")
 
 
 ## How far A's upright guard is pushed off its aim by B leaning a level blade on it.
@@ -392,7 +408,7 @@ func _the_pieces_can_be_cut_again_and_a_miss_cuts_nothing() -> void:
 func _a_thrust_leaves_him_whole_and_jointed() -> void:
 	var gore: Gore = _cut_down(Vector3(0, 0, -4))[0] # the blade moving along its own length
 	_check(_wounded(gore).is_empty(), "a man run through is not cut apart")
-	_check(_bodies(gore).size() == 8 and gore.links.size() == 7, "he falls as 8 bones on 7 joints (%d on %d)" % [_bodies(gore).size(), gore.links.size()])
+	_check(_bodies(gore).size() == 10 and gore.links.size() == 9, "he falls as 10 bones on 9 joints (%d on %d)" % [_bodies(gore).size(), gore.links.size()])
 	gore.free()
 
 
@@ -406,7 +422,7 @@ func _what_is_cut_off_comes_away() -> void:
 	_check(halves.size() == 2, "the forearm is in two")
 	var held: Array = halves.map(func(c: Gore.Chunk) -> int: return gore.joined(c))
 	_check(held.max() == 1 and held.min() == 0, "one half still hangs from the elbow, the other is free")
-	_check(gore.links.size() == 7, "no joint was lost or made (%d)" % gore.links.size())
+	_check(gore.links.size() == 9, "no joint was lost or made (%d)" % gore.links.size())
 
 	var head: Gore.Chunk = _bodies(gore).filter(func(c: Gore.Chunk) -> bool: return c.bone == "head")[0]
 	var at_neck := head.global_transform * head.bounds.get_center()
