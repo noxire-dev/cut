@@ -59,6 +59,7 @@ class Intent:
 class Fighter:
 	var pos := Vector3.ZERO
 	var body_vel := Vector3.ZERO
+	var walk := Vector3.ZERO ## body_vel without the step in: what his feet are doing
 	var facing := Vector3.FORWARD
 	var right := Vector3.RIGHT
 	var dir := Vector3.FORWARD ## blade direction, unit
@@ -314,6 +315,7 @@ func _substep(ins: Array, h: float) -> void:
 		var f := fighters[k]
 		var i: Intent = ins[k]
 		f.body_vel = Vector3.ZERO
+		f.walk = Vector3.ZERO
 		f.hurt = maxf(f.hurt - h, 0.0)
 		if not f.alive:
 			continue
@@ -323,6 +325,7 @@ func _substep(ins: Array, h: float) -> void:
 		if f.yielded:
 			continue
 		f.body_vel = (f.facing * i.move.y + f.right * i.move.x).limit_length(1.0) * (WALK * (LAME if f.lame else 1.0))
+		f.walk = f.body_vel
 		f.pos += f.body_vel * h
 	for i in n:
 		for j in range(i + 1, n):

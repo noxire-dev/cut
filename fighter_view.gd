@@ -19,7 +19,6 @@ var _trail_mat := StandardMaterial3D.new()
 var _mids: Array[Vector3] = []
 var _tips: Array[Vector3] = []
 var _stride := 0.0
-var _feet := Vector3.INF ## where he stood last frame, the step in left out: walking is measured from this
 var dropped := false ## his sword is out of his hands and on the ground: Gore has it
 var _lost: Array[int] = [0, 0] # per arm: 0 whole, 1 cut below the elbow, 2 gone at the shoulder
 var _legs: Array[Array] = [] # per leg: [hip pivot, knee pivot, thigh, shin, foot]
@@ -202,9 +201,9 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 		return # Gore has him now
 	# A lunge is one long step, not a burst of walking: the back foot stays where it was, the
 	# front knee bends under him and he sinks between them. Walking is what is left over.
-	var feet := f.pos - f.facing * f.lunged
-	var walked := (feet - _feet) / maxf(delta, 0.001) if _feet.is_finite() and feet.distance_to(_feet) < 0.5 else Vector3.ZERO
-	_feet = feet
+	# The sim says how fast he walks. Measuring it here, frame to frame, strobes on any screen
+	# that draws faster than the sim ticks: no movement one frame, two ticks of it the next.
+	var walked := f.walk
 	var pace := walked.length()
 	var lunge := smoothstep(0.0, 1.0, f.lunged / Sim.LUNGE)
 	_stride += pace * delta * 5.0
@@ -254,7 +253,7 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 	if _mids.size() > TRAIL:
 		_mids.pop_back()
 		_tips.pop_back()
-	var tip_speed := (f.hilt_vel + f.vel * Sim.BLADE).length()
+	var tip_speed := f.vel.length() * Sim.BLADE # the blade turning, not the man stepping: a lunge leaves no trail
 	var opacity := clampf((tip_speed - Sim.CUT_SPEED) / 6.0, 0.0, 0.55) if _sword.visible else 0.0
 	_trail.clear_surfaces()
 	if opacity > 0.0 and _mids.size() > 1:
