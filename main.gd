@@ -1,4 +1,4 @@
-extends Node3D
+extends Node
 ## View, input and sound around the sim. Nothing here decides who gets cut.
 ##
 ## User args (after `--`): --demo plays AI against AI; --foes=2 starts against
@@ -18,7 +18,8 @@ Meet his near your hands and you move him.
 
 click to draw"""
 
-@onready var _cam: Camera3D = $Camera
+@onready var _stage: SubViewport = $View/Port ## the low-res 3D frame; everything in the world goes in here
+@onready var _cam: Camera3D = $View/Port/Camera
 @onready var _flash: ColorRect = $HUD/Flash
 @onready var _score_label: Label = $HUD/Top/Score
 @onready var _hint: Label = $HUD/Bottom/Hint
@@ -38,7 +39,7 @@ var _sfx := Sfx.new()
 var _spark := MeshInstance3D.new() ## glows where the blades touch
 var _mark := MeshInstance3D.new() ## floats over the man you are facing, when there are two
 var _sparks: CPUParticles3D
-var _blood: CPUParticles3D
+var _gore := Blood.new()
 var _dust: CPUParticles3D
 
 var _demo := false
@@ -68,15 +69,20 @@ func _ready() -> void:
 	_foes = 2 if "--foes=2" in args else 1
 	_started = _demo
 	add_child(_sfx)
-	for color: Color in [Color(0.08, 0.08, 0.08), Color(0.87, 0.87, 0.87), Color(0.62, 0.62, 0.62)]:
-		var view := FighterView.new(color)
-		add_child(view)
+	var grey := func(v: float) -> Color: return Color(v, v, v)
+	for look: Dictionary in [
+		{kimono = grey.call(0.13), hakama = grey.call(0.07), skin = grey.call(0.6), hair = grey.call(0.03), head = "kasa"},
+		{kimono = grey.call(0.92), hakama = grey.call(0.5), skin = grey.call(0.75), hair = grey.call(0.03), head = "knot"},
+		{kimono = grey.call(0.45), hakama = grey.call(0.2), skin = grey.call(0.7), hair = grey.call(0.03), head = "band"},
+	]:
+		var view := FighterView.new(look)
+		_stage.add_child(view)
 		_views.append(view)
+	$View/Port/Ground.material_override = Psx.mat(grey.call(0.5), Psx.noise(64, 0.7, 1.0, 1, 8), Vector2(70, 70), 0.0, Psx.GROUND)
 
 	_spark.mesh = _ball(0.03)
 	_mark.mesh = _ball(0.035)
 	_sparks = _burst(Color.WHITE, 16, 0.35, 5.0)
-	_blood = _burst(Color(0.02, 0.02, 0.02), 48, 0.9, 3.5)
 	_dust = _burst(Color(0.9, 0.9, 0.9, 0.5), 90, 6.0, 3.0)
 	_dust.one_shot = false
 	_dust.explosiveness = 0.0
@@ -85,8 +91,8 @@ func _ready() -> void:
 	_dust.spread = 8.0
 	_dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	_dust.emission_box_extents = Vector3(14, 1.4, 14)
-	for node in [_spark, _mark, _sparks, _blood, _dust]:
-		add_child(node)
+	for node in [_spark, _mark, _sparks, _dust, _gore]:
+		_stage.add_child(node)
 	_dust.emitting = true
 
 	_plant_trunks()
@@ -110,7 +116,7 @@ func _ball(radius: float) -> SphereMesh:
 	return ball
 
 
-## A puff of small flecks thrown out at once: sparks, blood. Also the drifting dust.
+## A puff of small flecks thrown out at once: sparks. Also the drifting dust.
 func _burst(color: Color, amount: int, life: float, speed: float) -> CPUParticles3D:
 	var fleck := _ball(0.012)
 	(fleck.material as StandardMaterial3D).albedo_color = color
@@ -139,9 +145,8 @@ func _plant_trunks() -> void:
 	trunk.bottom_radius = 0.2
 	trunk.height = 9.0
 	trunk.radial_segments = 6
-	var bark := StandardMaterial3D.new()
-	bark.albedo_color = Color(0.16, 0.16, 0.16)
-	trunk.material = bark
+	trunk.rings = 3
+	trunk.material = Psx.mat(Color(0.2, 0.2, 0.2), Psx.noise(16, 0.45, 1.0, 6, 0, true), Vector2(2, 3))
 	var grove := MultiMesh.new()
 	grove.transform_format = MultiMesh.TRANSFORM_3D
 	grove.mesh = trunk
@@ -152,7 +157,7 @@ func _plant_trunks() -> void:
 		grove.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(cos(angle) * radius, 4.5, sin(angle) * radius)))
 	var node := MultiMeshInstance3D.new()
 	node.multimesh = grove
-	add_child(node)
+	_stage.add_child(node)
 
 
 func _running() -> bool:
@@ -241,6 +246,7 @@ func _reset() -> void:
 	_hands = Vector2.ZERO
 	_over = 0.0
 	_was_bound = false
+	_gore.clear()
 	for k in _views.size():
 		_views[k].visible = k <= _foes
 		_views[k].clear()
@@ -290,8 +296,10 @@ func _physics_process(delta: float) -> void:
 
 	if _world.hits.is_empty():
 		return
-	_blood.position = _world.hits[0].point
-	_blood.restart()
+	for hit in _world.hits: # up, along the cut, and away from the man who made it
+		var swing := hit.by.hilt_vel + hit.by.vel * Sim.BLADE
+		_gore.spurt(hit.point, Vector3.UP * 0.9 + swing.normalized() * 0.7 + (hit.on.pos - hit.by.pos).normalized() * 0.3)
+		_gore.pool(hit.on.pos)
 	_sfx.thud()
 	_shake = 0.12
 	_freeze = 0.07
@@ -371,6 +379,7 @@ func _process(delta: float) -> void:
 	_mark.visible = running and _standing() > 1
 	_mark.position = foe.pos + Vector3.UP * 1.95
 	_dust.position = me.pos + Vector3(-6, 1.5, 0)
+	_gore.time_scale = 0.0 if not running or _freeze > 0.0 else (0.25 if _over > 0.0 and _over < 0.9 else 1.0)
 	_sfx.bind(bind.force if bind and running else 0.0, _slide, delta)
 	_sfx.swing((me.hilt_vel + me.vel * Sim.BLADE).length() if running and me.alive else 0.0, delta)
 
@@ -411,7 +420,7 @@ func _draw_edges() -> void:
 		if not foe.alive or k == _world.a.target:
 			continue
 		var chest := foe.pos + Vector3.UP * 1.3
-		var seen := not _cam.is_position_behind(chest) and Rect2(Vector2.ZERO, size).has_point(_cam.unproject_position(chest))
+		var seen := not _cam.is_position_behind(chest) and Rect2(Vector2.ZERO, _stage.size).has_point(_cam.unproject_position(chest))
 		if seen:
 			continue
 		var side := signf((chest - _cam.global_position).dot(_cam.global_basis.x))
@@ -444,6 +453,13 @@ func _take_shots(dir: String) -> void:
 	while _over < 0.5:
 		await get_tree().process_frame
 	await _shot(dir, "over", 0)
+	_reset() # a wound opened by hand in plain view, to see the spray and what it leaves
+	_pose = Sim.Intent.new()
+	_gore.spurt(_world.b.pos + Vector3.UP * 1.3, Vector3(0.6, 0.9, 0.5))
+	_gore.pool(_world.b.pos)
+	await _shot(dir, "spray", 25)
+	await _shot(dir, "blood", 200)
+	_pose = null
 	_foes = 2
 	_reset()
 	while _world.a.pos.distance_to(_world.fighters[_world.a.target].pos) > 2.4:

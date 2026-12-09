@@ -1,52 +1,69 @@
 class_name FighterView
 extends Node3D
-## One fighter on screen: body, arms, sword and the trail of a cutting swing.
-## Built from the sim's own measurements so the picture matches what collides.
+## One fighter on screen: a low-poly swordsman built from boxes and prisms, his
+## arms bent to reach the sword wherever the sim puts it, and the trail of a
+## cutting swing. Sized from the sim's measurements so the picture matches what collides.
 
 const TRAIL := 10
+const UPPER := 0.3 ## shoulder to elbow
+const FORE := 0.3 ## elbow to wrist
 
 var _body := Node3D.new()
 var _sword := Node3D.new()
-var _arms: Array[MeshInstance3D] = []
+var _arms: Array[Array] = [] # per arm: [sleeve, forearm, hand]
+var _limp: Array[MeshInstance3D] = [] # arms at the sides, shown once he has fallen
 var _trail := ImmediateMesh.new()
 var _trail_mat := StandardMaterial3D.new()
 var _mids: Array[Vector3] = []
 var _tips: Array[Vector3] = []
 var _fall := 0.0
+var _stride := 0.0
 
 
-func _init(color: Color) -> void:
-	var cloth := StandardMaterial3D.new()
-	cloth.albedo_color = color
-	cloth.roughness = 0.95
-	var steel := StandardMaterial3D.new()
-	steel.albedo_color = Color.WHITE
-	steel.metallic = 0.6
-	steel.roughness = 0.3
-	steel.emission_enabled = true
-	steel.emission = Color.WHITE
-	steel.emission_energy_multiplier = 0.55
-	var fitting := StandardMaterial3D.new()
-	fitting.albedo_color = Color(0.07, 0.07, 0.07)
+## look: kimono, hakama, skin, hair (Colors) and head: "kasa" (straw hat), "knot" or "band".
+func _init(look: Dictionary) -> void:
+	var cloth := Psx.mat(look.kimono, Psx.noise(16, 0.82, 1.0, 5))
+	var pleats := Psx.mat(look.hakama, Psx.noise(16, 0.6, 1.0, 9, 0, true), Vector2(3, 1))
+	var skin := Psx.mat(look.skin)
+	var hair := Psx.mat(look.hair)
+	var lacquer := Psx.mat(Color(0.05, 0.05, 0.05))
+	var steel := Psx.mat(Color.WHITE, null, Vector2.ONE, 0.6)
 
-	var torso := CapsuleMesh.new()
-	torso.radius = 0.19
-	torso.height = 0.88
+	_piece(_body, _prism(0.17, 0.34, 0.95), pleats, Vector3(0, 0.475, 0), Vector3(1, 1, 0.8)) # hakama
+	_piece(_body, _prism(0.185, 0.185, 0.09), Psx.mat(look.hakama.lerp(look.kimono, 0.5)), Vector3(0, 0.97, 0), Vector3(1, 1, 0.78)) # obi
+	_piece(_body, _prism(0.215, 0.175, 0.46), cloth, Vector3(0, 1.23, 0), Vector3(1, 1, 0.68)) # kimono
+	_piece(_body, _prism(0.05, 0.05, 0.1), skin, Vector3(0, 1.5, 0))
 	var head := SphereMesh.new()
-	head.radius = 0.12
-	head.height = 0.24
-	_body.add_child(_part(torso, cloth, 1.16))
-	_body.add_child(_part(head, cloth, 1.62))
-	_body.add_child(_part(_cylinder(0.2, 0.36, 0.92), cloth, 0.46))
+	head.radius = 0.105
+	head.height = 0.21
+	head.radial_segments = 6
+	head.rings = 3
+	_piece(_body, head, skin, Vector3(0, 1.6, 0))
+	_piece(_body, _box(Vector3(0.03, 0.03, 0.62)), lacquer, Vector3(0.2, 0.93, -0.1)).rotation = Vector3(0.45, -0.25, 0) # scabbard, left hip
+	match look.head:
+		"kasa":
+			_piece(_body, _prism(0.01, 0.31, 0.15, 8), Psx.mat(Color(0.8, 0.8, 0.8), Psx.noise(16, 0.65, 1.0, 2, 0, true), Vector2(4, 1)), Vector3(0, 1.71, 0))
+		"knot":
+			_piece(_body, _box(Vector3(0.2, 0.07, 0.2)), hair, Vector3(0, 1.68, -0.015))
+			_piece(_body, _box(Vector3(0.04, 0.05, 0.1)), hair, Vector3(0, 1.74, -0.04))
+		"band":
+			_piece(_body, _box(Vector3(0.2, 0.07, 0.2)), hair, Vector3(0, 1.68, -0.015))
+			_piece(_body, _prism(0.112, 0.112, 0.03), Psx.mat(Color(0.95, 0.95, 0.95)), Vector3(0, 1.635, 0))
+	for side in [-1.0, 1.0]:
+		var limp := _piece(_body, _box(Vector3(0.11, 0.56, 0.12)), cloth, Vector3(side * 0.25, 1.14, 0))
+		limp.visible = false
+		_limp.append(limp)
 
-	var blade := BoxMesh.new()
-	blade.size = Vector3(0.018, Sim.BLADE, 0.045)
-	_sword.add_child(_part(blade, steel, Sim.BLADE / 2.0))
-	_sword.add_child(_part(_cylinder(0.045, 0.045, 0.012), fitting, 0.0))
-	_sword.add_child(_part(_cylinder(0.017, 0.017, 0.26), fitting, -0.13))
+	_piece(_sword, _box(Vector3(0.014, Sim.BLADE, 0.04)), steel, Vector3(0, Sim.BLADE / 2.0, 0))
+	_piece(_sword, _prism(0.05, 0.05, 0.012), lacquer, Vector3.ZERO)
+	_piece(_sword, _box(Vector3(0.028, 0.26, 0.036)), Psx.mat(Color(0.3, 0.3, 0.3), Psx.noise(8, 0.3, 1.0, 4), Vector2(1, 4)), Vector3(0, -0.13, 0))
 
 	for i in 2:
-		_arms.append(_part(_cylinder(0.045, 0.04, 1.0), cloth, 0.0))
+		_arms.append([
+			_piece(self, _box(Vector3(0.12, 1.0, 0.13)), cloth, Vector3.ZERO),
+			_piece(self, _box(Vector3(0.075, 1.0, 0.075)), cloth, Vector3.ZERO),
+			_piece(self, _box(Vector3(0.06, 0.07, 0.06)), skin, Vector3.ZERO),
+		])
 
 	_trail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_trail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -54,8 +71,7 @@ func _init(color: Color) -> void:
 	var trail := MeshInstance3D.new()
 	trail.mesh = _trail
 	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-	for node in [_body, _sword, trail, _arms[0], _arms[1]]:
+	for node in [_body, _sword, trail]:
 		add_child(node)
 
 
@@ -67,19 +83,36 @@ func clear() -> void:
 
 func show_fighter(f: Sim.Fighter, delta: float) -> void:
 	_fall = 0.0 if f.alive else minf(1.0, _fall + delta * 2.2)
-	_body.position = f.pos
-	_body.rotation = Vector3(-_fall * 1.45, atan2(f.facing.x, f.facing.z), 0.0)
+	var pace := f.body_vel.length()
+	_stride += pace * delta * 5.0
+	var lean := f.ext * 0.12 + f.body_vel.dot(f.facing) * 0.03 # into a lunge, and into a step
+	_body.position = f.pos + Vector3.UP * (absf(sin(_stride)) * 0.025 * minf(pace, 1.0))
+	_body.rotation = Vector3(lean - _fall * 1.5, atan2(f.facing.x, f.facing.z), 0.0)
+
 	# A fallen fighter's sword drops and lies flat.
 	var flat := Vector3(f.dir.x, 0.0, f.dir.z).normalized()
 	_sword.position = f.hilt.lerp(Vector3(f.hilt.x, 0.03, f.hilt.z), _fall)
 	_sword.basis = Basis(Quaternion(Vector3.UP, f.dir.lerp(flat, _fall).normalized()))
+
 	for i in 2:
-		_arms[i].visible = f.alive
-		var shoulder := f.pos + Vector3.UP * 1.38 + f.right * (0.2 if i else -0.2)
+		var side := 1.0 if i else -1.0
+		for part: MeshInstance3D in _arms[i]:
+			part.visible = f.alive
+		_limp[i].visible = not f.alive
+		var shoulder := f.pos + Vector3.UP * 1.38 + f.right * (side * 0.21) + f.facing * (sin(lean) * 1.38)
 		var hand := f.hilt - f.dir * (0.04 if i else 0.2)
+		# Two bones: the elbow sits off the shoulder-hand line, down and out to the side.
 		var reach := hand - shoulder
-		_arms[i].position = (shoulder + hand) / 2.0
-		_arms[i].basis = Basis(Quaternion(Vector3.UP, reach.normalized())) * Basis.from_scale(Vector3(1.0, reach.length(), 1.0))
+		var span := minf(reach.length(), UPPER + FORE - 0.01)
+		var axis := reach.normalized()
+		var along := (UPPER * UPPER - FORE * FORE + span * span) / (2.0 * span)
+		var pole := Vector3.DOWN + f.right * (side * 0.7)
+		pole = (pole - axis * pole.dot(axis)).normalized()
+		var elbow := shoulder + axis * along + pole * sqrt(maxf(UPPER * UPPER - along * along, 0.0))
+		_span(_arms[i][0], shoulder, elbow)
+		_span(_arms[i][1], elbow, hand)
+		_arms[i][2].position = hand
+		_arms[i][2].basis = _sword.basis
 
 	# The trail only shows on a swing fast enough to cut.
 	_mids.push_front(f.hilt + f.dir * (Sim.BLADE * 0.45))
@@ -99,18 +132,33 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 		_trail.surface_end()
 
 
-func _part(mesh: Mesh, material: Material, y: float) -> MeshInstance3D:
+func _span(part: MeshInstance3D, from: Vector3, to: Vector3) -> void:
+	var d := to - from
+	part.position = (from + to) / 2.0
+	part.basis = Basis(Quaternion(Vector3.UP, d.normalized())) * Basis.from_scale(Vector3(1.0, d.length(), 1.0))
+
+
+func _piece(parent: Node3D, mesh: Mesh, material: Material, at: Vector3, size := Vector3.ONE) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	node.mesh = mesh
 	node.material_override = material
-	node.position.y = y
+	node.position = at
+	node.scale = size
+	parent.add_child(node)
 	return node
 
 
-func _cylinder(top: float, bottom: float, height: float) -> CylinderMesh:
+func _box(size: Vector3) -> BoxMesh:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	return mesh
+
+
+func _prism(top: float, bottom: float, height: float, sides := 6) -> CylinderMesh:
 	var mesh := CylinderMesh.new()
 	mesh.top_radius = top
 	mesh.bottom_radius = bottom
 	mesh.height = height
-	mesh.radial_segments = 12
+	mesh.radial_segments = sides
+	mesh.rings = 1
 	return mesh

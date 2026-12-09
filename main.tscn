@@ -2,6 +2,7 @@
 
 [ext_resource type="Script" path="res://main.gd" id="1"]
 [ext_resource type="Shader" path="res://grain.gdshader" id="2"]
+[ext_resource type="Shader" path="res://post.gdshader" id="3"]
 
 [sub_resource type="Environment" id="env"]
 background_mode = 1
@@ -17,18 +18,17 @@ fog_depth_begin = 8.0
 fog_depth_end = 42.0
 adjustment_enabled = true
 adjustment_contrast = 1.15
-adjustment_saturation = 0.0
-
-[sub_resource type="StandardMaterial3D" id="ground_mat"]
-albedo_color = Color(0.42, 0.42, 0.42, 1)
-roughness = 1.0
 
 [sub_resource type="PlaneMesh" id="ground_mesh"]
-material = SubResource("ground_mat")
 size = Vector2(140, 140)
+subdivide_width = 69
+subdivide_depth = 69
 
 [sub_resource type="ShaderMaterial" id="grain_mat"]
 shader = ExtResource("2")
+
+[sub_resource type="ShaderMaterial" id="post_mat"]
+shader = ExtResource("3")
 
 [sub_resource type="SystemFont" id="serif"]
 font_names = PackedStringArray("Yu Mincho", "Georgia", "serif")
@@ -54,21 +54,38 @@ font_size = 16
 font_color = Color(0.71, 0.69, 0.65, 1)
 line_spacing = 10.0
 
-[node name="Main" type="Node3D"]
+[node name="Main" type="Node"]
 script = ExtResource("1")
 
-[node name="World" type="WorldEnvironment" parent="."]
+[node name="View" type="SubViewportContainer" parent="."]
+texture_filter = 1
+material = SubResource("post_mat")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+stretch = true
+stretch_shrink = 3
+
+[node name="Port" type="SubViewport" parent="View"]
+handle_input_locally = false
+size = Vector2i(426, 240)
+render_target_update_mode = 4
+
+[node name="World" type="WorldEnvironment" parent="View/Port"]
 environment = SubResource("env")
 
-[node name="Sun" type="DirectionalLight3D" parent="."]
+[node name="Sun" type="DirectionalLight3D" parent="View/Port"]
 transform = Transform3D(0.554, -0.675, 0.487, 0, 0.585, 0.811, -0.832, -0.449, 0.324, 0, 10, 0)
 light_energy = 1.4
 shadow_enabled = true
 
-[node name="Ground" type="MeshInstance3D" parent="."]
+[node name="Ground" type="MeshInstance3D" parent="View/Port"]
 mesh = SubResource("ground_mesh")
 
-[node name="Camera" type="Camera3D" parent="."]
+[node name="Camera" type="Camera3D" parent="View/Port"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.25, 1.95, 4.7)
 fov = 40.0
 
