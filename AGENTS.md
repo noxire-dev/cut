@@ -4,7 +4,7 @@ A Godot 4.6 prototype of one mechanic: a lock-on samurai duel where the mouse is
 sword and blades physically stop each other. There is no parry button. A guard is a blade in the
 way, and a bind is won by leverage (meet his blade near your hands) and pressure (aim past the
 contact). Shift+mouse moves the hands while the tip keeps its spot, which levels a tilted blade,
-brings the grip to the contact, or sets up a thrust under his guard. One clean cut fells a man. The fight is one against one or one against two (keys 1 and 2), with Q
+brings the grip to the contact, or sets up a thrust under his guard. A cut to the body or the head kills. A cut to an arm takes that hand off the sword (one hand holds a weaker blade) and a cut to the legs lames him; the second wound of either kind fells him. The fight is one against one or one against two (keys 1 and 2), with Q
 or the wheel moving the lock, and so the camera, to the other man.
 
 It exists to answer whether that feels good. It is not the game yet.
@@ -20,7 +20,7 @@ It exists to answer whether that feels good. It is not the game yet.
 - `psx.gd` + `psx*.gdshader*`: the PlayStation look per surface (vertex snap, affine textures, vertex lighting) and every texture, generated at startup.
 - `post.gdshader`: 15-bit colour and dither on the low-res frame. `grain.gdshader`: film grain and vignette over everything.
 - `sfx.gd`: sounds, synthesised at startup.
-- `tests/run.gd`: the rules that can break (guard stops a cut, slow touch doesn't cut, leverage).
+- `tests/run.gd`: the rules that can break (guard stops a cut, slow touch doesn't cut, leverage, wounds, how a body is cut apart).
 
 The look: a black-and-white film shot on a PlayStation, where blood is the only colour. The world
 renders at 426x240 inside `View/Port` (a SubViewport) and is scaled up unfiltered; the HUD is drawn
@@ -50,5 +50,5 @@ godot --headless --path . --script tests/run.gd     # exit code 1 on failure
 
 - The test run prints `0 failed`.
 - A rule change in `sim.gd` or a change to how `gore.gd` cuts has a test in `tests/run.gd`.
-- Anything visible was looked at: run `--shots` and open title, hands, fight, bound, over, spray, slices, blood, two, paused.
+- Anything visible was looked at: run `--shots` and open title, hands, fight, bound, over, arm, wounds, spray, slices, blood, two, paused.
 - The controls on the title card (`HELP` in `main.gd`) still match `_unhandled_input` and `_player`, and the bottom-bar hints (`_hint_text`) still say true things.

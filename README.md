@@ -2,8 +2,8 @@
 
 A sword-fighting prototype in Godot 4.6. You lock on to a man and the mouse becomes the tip of
 your sword. There is no parry button: a guard is your blade in the way of his, and when blades
-meet you win by leverage and pressure, the way a real bind is won. One clean cut ends it, and the
-body comes apart along the line your blade took.
+meet you win by leverage and pressure, the way a real bind is won. A cut to the body or the head ends it. A cut to an arm or a leg
+maims, and he fights on with what is left. Bodies come apart along the line your blade took.
 
 It looks like a black-and-white samurai film shot on a PlayStation. Blood is the only colour.
 Every model, texture and sound is generated in code, so there are no asset files.

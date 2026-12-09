@@ -85,9 +85,47 @@ func joined(chunk: Chunk) -> int:
 	return links.filter(func(link: Link) -> bool: return link.a == chunk or link.b == chunk).size()
 
 
-## Turn a fighter who has just been hit into a ragdoll. A swing cuts through
-## him along its plane; a thrust leaves him whole, to crumple bleeding.
-func kill(view: FighterView, hit: Sim.Hit) -> void:
+## A wound on a man still standing: it bleeds from his body as he moves.
+func bleed(view: FighterView, hit: Sim.Hit) -> void:
+	_blood.spurt(view.body.to_local(hit.point), view.body.global_basis.inverse() * (Vector3.UP * 0.6 + hit.vel.normalized()), view.body, 260.0, 60)
+
+
+## Take the named bones off a man still standing (an arm, cut by `hit`), slice
+## them along the cut and let them fall. The view is told to stop drawing them by the caller.
+func sever(view: FighterView, hit: Sim.Hit, names: Array[String]) -> void:
+	var across := hit.dir.cross(hit.vel)
+	for chunk: Chunk in _take(view, names, hit.vel.normalized() * 1.2 + Vector3.UP).values():
+		if across.length() > hit.vel.length() * 0.35:
+			slice(chunk, Plane(across.normalized(), hit.point), hit.vel)
+	bleed(view, hit)
+
+
+## Turn the named bones of a view into chunks, joined where its joints say, all moving at `push`.
+func _take(view: FighterView, names: Array, push: Vector3) -> Dictionary:
+	var bones := {}
+	var named: Dictionary = view.bones()
+	for bone: String in names:
+		var chunk := _gather(named[bone], bone)
+		chunk.linear_velocity = push
+		bones[bone] = chunk
+	for joint: Array in view.joints():
+		if not (bones.has(joint[0]) and bones.has(joint[1])):
+			continue
+		var link := Link.new()
+		link.a = bones[joint[0]]
+		link.b = bones[joint[1]]
+		link.at_a = link.a.to_local(joint[2])
+		link.at_b = link.b.to_local(joint[2])
+		link.swing = joint[3]
+		links.append(link)
+		_bind(link)
+	return bones
+
+
+## Turn a fighter who has just been felled into a ragdoll. A swing cuts through
+## him along its plane; a thrust leaves him whole, to crumple bleeding. With
+## `open` false he only falls: the wound that finished him was dealt with already.
+func kill(view: FighterView, hit: Sim.Hit, open := true) -> void:
 	var stains := view.stains()
 	var sword := _gather(view.sword_pieces(), "sword")
 	sword.cuttable = false
@@ -98,27 +136,13 @@ func kill(view: FighterView, hit: Sim.Hit) -> void:
 	sword.angular_velocity = _wild() * 4.0
 
 	var across := hit.dir.cross(hit.vel)
-	var cut := across.length() > hit.vel.length() * 0.35 # the edge was moving sideways
+	var cut := open and across.length() > hit.vel.length() * 0.35 # the edge was moving sideways
 	var knock := (hit.vel if cut else hit.dir) * Vector3(1, 0, 1)
 	knock = knock.normalized() if knock.length() > 0.01 else Vector3.ZERO
 
-	var bones := {}
-	var named: Dictionary = view.bones()
-	for bone: String in named:
-		var chunk := _gather(named[bone], bone)
-		chunk.linear_velocity = knock * 0.5
-		bones[bone] = chunk
+	var bones := _take(view, view.bones().keys(), knock * 0.5)
 	# He would stand for ever on the hem of his hakama: take his feet from under him.
 	(bones.shins as Chunk).angular_velocity = Vector3.UP.cross(knock) * -2.5 + _wild() * 0.6
-	for joint: Array in view.joints():
-		var link := Link.new()
-		link.a = bones[joint[0]]
-		link.b = bones[joint[1]]
-		link.at_a = link.a.to_local(joint[2])
-		link.at_b = link.b.to_local(joint[2])
-		link.swing = joint[3]
-		links.append(link)
-		_bind(link)
 
 	var made: Array[Chunk] = []
 	var wounded := false
@@ -128,7 +152,7 @@ func kill(view: FighterView, hit: Sim.Hit) -> void:
 			pieces = slice(bones[bone], Plane(across.normalized(), hit.point), hit.vel)
 		wounded = wounded or pieces.size() > 1
 		made.append_array(pieces)
-	if not wounded: # run through, or the cut found nothing to part
+	if open and not wounded: # run through, or the cut found nothing to part
 		var struck := _nearest(made, hit.point)
 		_blood.spurt(struck.to_local(hit.point), struck.global_basis.inverse() * (Vector3.UP - hit.dir), struck)
 	_rehome(stains, made)

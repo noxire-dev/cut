@@ -17,6 +17,9 @@ func _init() -> void:
 		"the_player_turns_to_the_foe_it_locks_on_to",
 		"the_lock_leaves_a_fallen_foe_for_the_one_standing",
 		"one_against_two_runs_to_a_finish",
+		"a_cut_to_the_arm_takes_the_arm_and_the_second_takes_the_man",
+		"a_cut_to_the_legs_lames_him_and_the_second_fells_him",
+		"one_hand_gives_way_sooner_in_a_bind",
 		"a_level_cut_parts_a_man_along_the_blades_plane",
 		"a_downward_cut_splits_him_left_from_right",
 		"the_pieces_can_be_cut_again_and_a_miss_cuts_nothing",
@@ -40,14 +43,15 @@ func _still(x: float, y: float, extend := false) -> Sim.Intent:
 	return Sim.Intent.new(Vector2(x, y), extend)
 
 
-## Runs the world and returns every fighter that got hit.
+## Runs the world and returns every fighter that was felled.
 func _run(w: Sim, seconds: float, ia: Callable, ib: Callable, each := Callable()) -> Array:
 	var got := []
 	var t := 0.0
 	while t < seconds:
 		w.step([ia.call(t), ib.call(t)])
 		for hit in w.hits:
-			got.append(hit.on)
+			if hit.fatal:
+				got.append(hit.on)
 		if each.is_valid():
 			each.call()
 		t += Sim.TICK
@@ -61,8 +65,13 @@ func _side_cut(t: float) -> Sim.Intent:
 
 func _a_cut_lands_on_a_fighter_whose_blade_is_out_of_the_way() -> void:
 	var w := Sim.new(1.45)
-	var got := _run(w, 1.2, func(_t): return _still(0, -1), _side_cut)
-	_check(got == [w.a], "only A is hit, got %d hits" % got.size())
+	var seen := {hits = []}
+	_run(w, 1.2, func(_t): return _still(0, -1), _side_cut, func(): seen.hits.append_array(w.hits))
+	_check(seen.hits.size() == 1 and seen.hits[0].on == w.a, "only A is hit, got %d hits" % seen.hits.size())
+	_check(seen.hits.size() == 1 and seen.hits[0].part == Sim.Part.ARM and w.a.alive, "a cut from the side meets his arm first, and he lives")
+	w = Sim.new(1.5)
+	var hits := _swing_through(w, w.b.pos + Vector3(0, 1.62, 0), Vector3.RIGHT)
+	_check(hits.size() == 1 and hits[0].part == Sim.Part.VITAL and not w.b.alive, "a cut to the head kills")
 
 
 func _a_blade_held_in_the_path_of_the_cut_stops_it() -> void:
@@ -151,7 +160,7 @@ func _two_ais_fight_and_nothing_blows_up() -> void:
 		w.step([a.think(w, w.a, w.b, Sim.TICK), b.think(w, w.b, w.a, Sim.TICK)])
 		binds += 1 if w.contact else 0
 		finite = finite and (w.a.dir + w.b.dir + w.a.pos + w.b.pos).is_finite()
-		if not w.hits.is_empty():
+		if not (w.a.alive and w.b.alive):
 			cuts += 1
 			w = Sim.new()
 			a = DuelAI.new(rng)
@@ -207,6 +216,95 @@ func _one_against_two_runs_to_a_finish() -> void:
 		t += Sim.TICK
 	_check(finite, "every position stays finite")
 	_check(t < 120.0, "the fight is decided inside two minutes (%.0f s)" % t)
+
+
+## Put A's blade through `point` on B, moving at 8 rad/s across `sweep`, and run one tick.
+## Returns the hits of that tick.
+func _swing_through(w: Sim, point: Vector3, sweep: Vector3) -> Array:
+	var x := w.a
+	x.ext = 1.0
+	for i in 8: # stand where the last tenth of the blade reaches the point, and no further
+		var to := point - x.hilt
+		x.pos += (to * Vector3(1, 0, 1)).normalized() * (to.length() - Sim.BLADE * 0.9)
+		x.dir = to.normalized()
+		w._hold(x, 0.0)
+	x.vel = (sweep - x.dir * sweep.dot(x.dir)).normalized() * 8.0
+	var hold := Sim.Intent.new(Vector2.ZERO, true)
+	w.step([hold, _still(0, 0.1)])
+	return w.hits
+
+
+func _reach_out(f: Sim.Fighter) -> void:
+	f.ext = 1.0
+	Sim.new()._hold(f, 0.0)
+
+
+func _wait(w: Sim, seconds: float) -> void:
+	w.a.dir = Sim.aim_dir(w.a, Vector2(0, 1)) # A's blade up and out of the way
+	w.a.vel = Vector3.ZERO
+	var t := 0.0
+	while t < seconds:
+		w.step([_still(0, 1), _still(0, 0.1)])
+		t += Sim.TICK
+
+
+func _a_cut_to_the_arm_takes_the_arm_and_the_second_takes_the_man() -> void:
+	var w := Sim.new(1.5)
+	_reach_out(w.b) # held in close his arms are against his chest, and a cut there kills him
+	var arm := Sim.arm_of(w.b, 1)
+	var hits := _swing_through(w, arm[0].lerp(arm[1], 0.8), Vector3.DOWN)
+	_check(hits.size() == 1 and hits[0].part == Sim.Part.ARM and hits[0].arm == 1, "the right forearm is hit (%d hits)" % hits.size())
+	if hits.size() != 1:
+		return
+	_check(not hits[0].fatal and w.b.alive, "he is still standing")
+	_check(w.b.arms == [true, false], "his right hand is off the sword")
+	_check(not hits[0].whole, "a cut near the wrist leaves the upper arm")
+	arm = Sim.arm_of(w.b, 0)
+	_check(_swing_through(w, arm[0].lerp(arm[1], 0.8), Vector3.DOWN).is_empty(), "the same swing cannot wound him twice")
+	_wait(w, Sim.HURT + 0.1)
+	_reach_out(w.b)
+	arm = Sim.arm_of(w.b, 0)
+	hits = _swing_through(w, arm[0].lerp(arm[1], 0.8), Vector3.DOWN)
+	_check(hits.size() == 1 and hits[0].fatal and not w.b.alive, "losing the second arm fells him")
+
+
+func _a_cut_to_the_legs_lames_him_and_the_second_fells_him() -> void:
+	var w := Sim.new(1.1)
+	var shin := w.b.pos + Vector3(0, 0.55, 0.15)
+	var hits := _swing_through(w, shin, Vector3.RIGHT)
+	_check(hits.size() == 1 and hits[0].part == Sim.Part.LEG, "the legs are hit (%d hits)" % hits.size())
+	if hits.size() != 1:
+		return
+	_check(not hits[0].fatal and w.b.alive and w.b.lame, "he is lamed, not felled")
+	var sound := Sim.new(6.0)
+	var from := w.b.pos
+	var walk := Sim.Intent.new()
+	walk.move = Vector2(1, 0) # sideways, so nobody runs into anybody
+	for i in 120:
+		w.step([_still(0, 1), walk])
+		sound.step([_still(0, 1), walk])
+	var limped := w.b.pos.distance_to(from)
+	var walked := sound.b.pos.distance_to(Vector3(0, 0, -3))
+	_check(absf(limped / walked - Sim.LAME) < 0.1, "he walks at %.2f of a sound man's pace (%.2f)" % [Sim.LAME, limped / walked])
+	w = Sim.new(1.1)
+	w.b.lame = true
+	hits = _swing_through(w, w.b.pos + Vector3(0, 0.55, 0.15), Vector3.RIGHT)
+	_check(hits.size() == 1 and hits[0].fatal and not w.b.alive, "a second cut to the legs fells him")
+
+
+## How far A's upright guard is pushed off its aim by B leaning a level blade on it.
+func _give(one_handed: bool) -> float:
+	var w := Sim.new(1.6)
+	w.a.arms[1] = not one_handed
+	_run(w, 1.5, func(_t): return _still(0, 0.8), func(t): return _still(maxf(-0.5, 0.5 - t), 0.15))
+	return w.a.dir.angle_to(Sim.aim_dir(w.a, Vector2(0, 0.8))) if w.contact else -1.0
+
+
+func _one_hand_gives_way_sooner_in_a_bind() -> void:
+	var two := _give(false)
+	var one := _give(true)
+	_check(two > 0.0 and one > 0.0, "both binds hold")
+	_check(one > two * 1.3, "one hand is pushed further off its guard (%.2f vs %.2f)" % [one, two])
 
 
 ## A man in his guard, cut down by a blade pointing away from the cutter and

@@ -19,6 +19,7 @@ var _trail_mat := StandardMaterial3D.new()
 var _mids: Array[Vector3] = []
 var _tips: Array[Vector3] = []
 var _stride := 0.0
+var _lost: Array[int] = [0, 0] # per arm: 0 whole, 1 cut below the elbow, 2 gone at the shoulder
 
 
 ## look: kimono, hakama, skin, hair (Colors) and head: "kasa" (straw hat), "knot" or "band".
@@ -86,6 +87,10 @@ func clear() -> void:
 	_tips.clear()
 	_trail.clear_surfaces()
 	wet(0.0)
+	_lost = [0, 0]
+	for arm in _arms:
+		for part: MeshInstance3D in arm:
+			part.visible = true
 
 
 ## How bloody the blade is, 0 to 1.
@@ -96,7 +101,27 @@ func wet(amount: float) -> void:
 ## Everything he is made of except the sword, by bone, as it stands this frame.
 ## Each bone becomes one rigid body when Gore takes him.
 func bones() -> Dictionary:
-	return _bones
+	var left := _bones.duplicate()
+	for i in 2:
+		for bone in arm_bones(i, true).slice(0, _lost[i]):
+			left.erase(bone)
+	return left
+
+
+## The bones a cut to arm `i` takes off: the forearm and hand, and the upper arm with them if it was cut above the elbow.
+func arm_bones(i: int, whole: bool) -> Array[String]:
+	var taken: Array[String] = ["fore%d" % i]
+	if whole:
+		taken.append("upper%d" % i)
+	return taken
+
+
+## Arm `i` has been cut off and Gore has the pieces: stop drawing them here.
+func lose_arm(i: int, whole: bool) -> void:
+	_lost[i] = 2 if whole else 1
+	_arms[i][0].visible = not whole
+	_arms[i][1].visible = false
+	_arms[i][2].visible = false
 
 
 ## Where his bones meet: [bone, bone, the point in the world, how far it bends in radians].
@@ -110,7 +135,8 @@ func joints() -> Array:
 		var sleeve: MeshInstance3D = _arms[i][0]
 		all.append(["torso", "upper%d" % i, sleeve.to_global(Vector3(0, -0.5, 0)), 1.4])
 		all.append(["upper%d" % i, "fore%d" % i, sleeve.to_global(Vector3(0, 0.5, 0)), 1.3])
-	return all
+	var have := bones()
+	return all.filter(func(joint: Array) -> bool: return have.has(joint[0]) and have.has(joint[1]))
 
 
 func sword_pieces() -> Array:
@@ -128,14 +154,20 @@ func show_fighter(f: Sim.Fighter, delta: float) -> void:
 	var pace := f.body_vel.length()
 	_stride += pace * delta * 5.0
 	var lean := f.ext * 0.12 + f.body_vel.dot(f.facing) * 0.03 # into a lunge, and into a step
-	_body.position = f.pos + Vector3.UP * (absf(sin(_stride)) * 0.025 * minf(pace, 1.0))
-	_body.rotation = Vector3(lean, atan2(f.facing.x, f.facing.z), 0.0)
+	var limp := 3.0 if f.lame else 1.0 # a cut leg drags: he sinks on every step and rolls over it
+	_body.position = f.pos + Vector3.UP * (absf(sin(_stride)) * 0.025 * limp * minf(pace * limp, 1.0) - (0.05 if f.lame else 0.0))
+	_body.rotation = Vector3(lean, atan2(f.facing.x, f.facing.z), sin(_stride) * 0.07 * minf(pace * limp, 1.0) if f.lame else 0.0)
 	_sword.position = f.hilt
 	_sword.basis = _up_to(f.dir)
 
 	for i in 2:
 		var side := 1.0 if i else -1.0
 		var shoulder := f.pos + Vector3.UP * 1.38 + f.right * (side * 0.21) + f.facing * (sin(lean) * 1.38)
+		if _lost[i] == 2:
+			continue
+		if _lost[i] == 1: # a stump, hanging
+			_span(_arms[i][0], shoulder, shoulder + (Vector3.DOWN + f.right * (side * 0.35) + f.facing * 0.3).normalized() * 0.22)
+			continue
 		var hand := f.hilt - f.dir * (0.04 if i else 0.2)
 		# Two bones: the elbow sits off the shoulder-hand line, down and out to the side.
 		var reach := hand - shoulder

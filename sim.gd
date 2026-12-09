@@ -3,7 +3,9 @@ extends RefCounted
 ## The fight, with no rendering and no input: fighters, blades, fixed ticks.
 ## A blade is a unit direction on a spring toward where its fighter aims. Blades
 ## collide as line segments, so a guard is geometry and a bind is two springs
-## pushing through one contact point.
+## pushing through one contact point. A cut to the body or the head kills. A cut
+## to an arm takes that hand off the sword, and a cut to the legs lames him; the
+## second wound of either kind fells him.
 
 const BLADE := 0.95 ## metres, guard to tip
 const YAW := 1.6 ## radians of blade yaw at aim x = +-1
@@ -27,6 +29,11 @@ const REACH := 0.4 ## how far the arms extend
 const HANDS := Vector2(0.3, 0.35) ## metres the hands travel sideways and up at hands = +-1
 const HAND_SPEED := 2.0 ## m/s
 const TURN := 8.0 ## rad/s a fighter turns to face a new target
+const ONE_HAND := 0.55 ## how much of the blade's strength one hand keeps
+const LAME := 0.35 ## how much of his walk a cut leg keeps
+const HURT := 0.5 ## seconds after a hit in which he cannot be hit again: one swing, one wound
+
+enum Part { VITAL, ARM, LEG }
 
 
 class Intent:
@@ -58,6 +65,9 @@ class Fighter:
 	var hands := Vector2.ZERO ## metres off the neutral grip: x right, y up
 	var draw := 0.0 ## metres the grip pulls back along the blade so the tip stays on its spot
 	var alive := true
+	var arms: Array[bool] = [true, true] ## the hands still on the sword: left, right
+	var lame := false
+	var hurt := 0.0 ## seconds left in which he cannot be hit again
 	var team := 0
 	var target := 0 ## index of the fighter it faces
 
@@ -79,6 +89,10 @@ class Hit:
 	var point: Vector3
 	var dir: Vector3 ## the blade's direction as it landed
 	var vel: Vector3 ## how the blade was moving through him there
+	var part := Part.VITAL
+	var arm := -1 ## which arm, for Part.ARM
+	var whole := false ## the arm was cut above the elbow
+	var fatal := true
 
 
 var fighters: Array[Fighter] = [] ## fighters[0] is the player, the rest are against it
@@ -121,6 +135,11 @@ static func aim_dir(f: Fighter, aim: Vector2) -> Vector3:
 ## Where the blade wants to point: from the hands to the spot the aim picks out.
 static func target_dir(f: Fighter, aim: Vector2) -> Vector3:
 	return (aim_dir(f, aim) * (BLADE - GRIP) - f.right * f.hands.x - Vector3.UP * f.hands.y).normalized()
+
+
+## An arm as the sim sees it: from the shoulder to the hand on the hilt. 0 is the left.
+static func arm_of(f: Fighter, k: int) -> Array[Vector3]:
+	return [f.pos + Vector3.UP * 1.38 + f.right * (0.21 if k else -0.21), f.hilt - f.dir * (0.04 if k else 0.2)]
 
 
 func contact_of(f: Fighter) -> Contact:
@@ -202,26 +221,47 @@ static func _closest(p1: Vector3, q1: Vector3, p2: Vector3, q2: Vector3) -> Arra
 
 
 func _strike(x: Fighter, y: Fighter) -> Hit:
+	if y.hurt > 0.0:
+		return null
 	var from := x.hilt + x.dir * (BLADE * 0.2)
-	# [low, high, radius]: torso, head
-	for part: Array in [[0.9, 1.42, 0.19], [1.58, 1.66, 0.12]]:
-		var c := _closest(from, x.tip, y.pos + Vector3.UP * part[0], y.pos + Vector3.UP * part[1])
+	# [from, to, radius, part, arm]. The vitals come first: a blade that is in the body
+	# and an arm at once has killed him. An arm is only hit by a blade that reaches it first.
+	var parts: Array[Array] = [
+		[y.pos + Vector3.UP * 0.9, y.pos + Vector3.UP * 1.42, 0.19, Part.VITAL, -1], # torso
+		[y.pos + Vector3.UP * 1.58, y.pos + Vector3.UP * 1.66, 0.12, Part.VITAL, -1], # head
+	]
+	for k in 2:
+		if y.arms[k]:
+			var arm := arm_of(y, k)
+			parts.append([arm[0], arm[1], 0.06, Part.ARM, k])
+	parts.append([y.pos + Vector3.UP * 0.12, y.pos + Vector3.UP * 0.8, 0.24, Part.LEG, -1])
+	var best: Hit = null
+	var nearest := INF
+	for part in parts:
+		var c := _closest(from, x.tip, part[0], part[1])
 		var on_blade: Vector3 = c[2]
-		if on_blade.distance_to(c[3]) > part[2]:
+		var gap := on_blade.distance_to(c[3]) - (part[2] as float)
+		if gap > 0.0:
 			continue
 		var s: float = 0.2 + 0.8 * c[0]
 		var v := x.hilt_vel + x.vel * (s * BLADE) - y.body_vel
-		if v.length() > CUT_SPEED or (s > 0.9 and v.dot(x.dir) > THRUST_SPEED):
-			var hit := Hit.new()
-			hit.by = x
-			hit.on = y
-			hit.point = on_blade
-			hit.dir = x.dir
-			hit.vel = v
-			return hit
-		if not grazes.has(x):
-			grazes.append(x)
-	return null
+		if not (v.length() > CUT_SPEED or (s > 0.9 and v.dot(x.dir) > THRUST_SPEED)):
+			if not grazes.has(x):
+				grazes.append(x)
+			continue
+		if best and (best.part == Part.VITAL or gap > nearest):
+			continue # the vitals win; between limbs, the one the blade is deepest in
+		nearest = gap
+		best = Hit.new()
+		best.by = x
+		best.on = y
+		best.point = on_blade
+		best.dir = x.dir
+		best.vel = v
+		best.part = part[3]
+		best.arm = part[4]
+		best.whole = c[1] < 0.5
+	return best
 
 
 func _substep(ins: Array, h: float) -> void:
@@ -231,10 +271,11 @@ func _substep(ins: Array, h: float) -> void:
 		var f := fighters[k]
 		var i: Intent = ins[k]
 		f.body_vel = Vector3.ZERO
+		f.hurt = maxf(f.hurt - h, 0.0)
 		if not f.alive:
 			continue
 		_retarget(f, i.target)
-		f.body_vel = (f.facing * i.move.y + f.right * i.move.x).limit_length(1.0) * WALK
+		f.body_vel = (f.facing * i.move.y + f.right * i.move.x).limit_length(1.0) * (WALK * (LAME if f.lame else 1.0))
 		f.pos += f.body_vel * h
 	for i in n:
 		for j in range(i + 1, n):
@@ -252,7 +293,8 @@ func _substep(ins: Array, h: float) -> void:
 		var f := fighters[k]
 		var i: Intent = ins[k]
 		f.ext += clampf((1.0 if f.alive and i.extend else 0.0) - f.ext, -4.0 * h, 9.0 * h)
-		var spring := 40.0 if not f.alive else (SPRING * BRACE if i.brace else SPRING)
+		var grip := 1.0 if f.arms[0] and f.arms[1] else ONE_HAND
+		var spring := 40.0 if not f.alive else SPRING * grip * (BRACE if i.brace else 1.0)
 		var reach := i.hands.clamp(-Vector2.ONE, Vector2.ONE) * HANDS if f.alive else Vector2.ZERO
 		f.hands = f.hands.move_toward(reach, HAND_SPEED * h)
 		var target := target_dir(f, i.aim) if f.alive else aim_dir(f, Vector2(0.5, -1.0))
@@ -324,5 +366,15 @@ func _substep(ins: Array, h: float) -> void:
 				if hit:
 					landed.append(hit)
 	for hit in landed: # after the loop, so two fighters can cut each other in the same instant
-		hit.on.alive = false
+		var y := hit.on
+		if y.hurt > 0.0:
+			continue # two men reached him in the same instant: the first cut is the one that counts
+		y.hurt = HURT
+		if hit.part == Part.ARM:
+			y.arms[hit.arm] = false
+			hit.fatal = not (y.arms[0] or y.arms[1])
+		elif hit.part == Part.LEG:
+			hit.fatal = y.lame
+			y.lame = true
+		y.alive = not hit.fatal
 		hits.append(hit)
