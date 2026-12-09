@@ -1,0 +1,44 @@
+# CUT
+
+A sword-fighting prototype in Godot 4.6. You lock on to a man and the mouse becomes the tip of
+your sword. There is no parry button: a guard is your blade in the way of his, and when blades
+meet you win by leverage and pressure, the way a real bind is won. One clean cut ends it, and the
+body comes apart along the line your blade took.
+
+It looks like a black-and-white samurai film shot on a PlayStation. Blood is the only colour.
+Every model, texture and sound is generated in code, so there are no asset files.
+
+## Play
+
+Install [Godot 4.6](https://godotengine.org/download), then from this folder:
+
+```
+godot --path .
+```
+
+| | |
+|---|---|
+| Mouse | the tip of your sword |
+| Left button | extend the arms, so a cut or thrust reaches |
+| Right button | brace: win the push, too slow to cut |
+| Shift + mouse | move your hands while the tip stays; Space recentres them |
+| W A S D | step |
+| Q or wheel | face the other man |
+| 1 / 2 | one or two ronin |
+| R, H, Esc, F11 | new round, hints, pause, fullscreen |
+
+Watch the AI fight itself with `godot --path . -- --demo` (add `--foes=2` for one against two).
+
+## Work on it
+
+`AGENTS.md` is the map: what each file does, how to run the tests, and what to check before
+calling a change finished. The short version:
+
+```
+godot --headless --path . --import                  # once, and after adding a class_name
+godot --headless --path . --script tests/run.gd     # must print "0 failed"
+godot --path . -- --shots=.shots                    # a PNG of every state, to look at
+```
+
+The fight rules live in `sim.gd` and have no rendering or input in them. Tune feel with the
+constants at the top of that file.
